@@ -34,7 +34,7 @@ repos:
       - id: cargo-clippy
         name: cargo clippy
         description: Run cargo clippy
-         entry: cargo clippy --no-default-features --features pg18 --lib -- -D warnings
+         entry: cargo clippy --no-default-features --features pg19 --lib -- -D warnings
         language: system
         pass_filenames: false
         files: \.(rs|toml)$
