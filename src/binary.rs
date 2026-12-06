@@ -165,6 +165,10 @@ unsafe impl pgrx::callconv::BoxRet for RawJsonb {
 /// the value built so far. PostgreSQL 19 replaced both with a caller-owned
 /// `JsonbInState`, whose `result` holds the finished value. The rest of this
 /// module only pushes tokens and asks for the finished value.
+///
+/// Moving a builder between pushes is sound on every major: PostgreSQL keeps
+/// pointers to the palloc'd parse-state stack, never to the `JsonbInState` (or
+/// the `JsonbParseState *`) that the builder holds by value.
 struct JsonbBuilder {
     #[cfg(not(feature = "pg19"))]
     state: *mut pg_sys::JsonbParseState,
