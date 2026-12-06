@@ -63,9 +63,6 @@ src/
     ├── jsonb_merge_shallow  # Core merge function
     └── tests                # Rust unit tests
 
-src/bin/
-└── pgrx_embed.rs       # SQL generation binary
-
 test/
 ├── sql/                # SQL integration tests
 ├── expected/           # Expected test output

@@ -33,10 +33,8 @@
 //! ever differ.
 
 use pgrx::pg_sys;
-use pgrx::pgrx_sql_entity_graph::metadata::{
-    ArgumentError, Returns, ReturnsError, SqlMapping, SqlTranslatable,
-};
 use pgrx::prelude::*;
+use pgrx::PgMemoryContexts;
 
 /// A `jsonb` argument kept in `PostgreSQL`'s binary form.
 ///
@@ -53,7 +51,28 @@ impl RawJsonb {
     }
 }
 
+impl RawJsonb {
+    /// A detoasted copy of a `jsonb` Datum, allocated in `CurrentMemoryContext`, that
+    /// shares no memory with the Datum it came from.
+    ///
+    /// # Safety
+    /// `datum` must be a non-null `jsonb` Datum.
+    unsafe fn copied_from(datum: pg_sys::Datum) -> Self {
+        // Reason: `pg_detoast_datum_copy` always pallocs a fresh, fully detoasted
+        // varlena with a 4-byte header, unlike `pg_detoast_datum`, which returns
+        // its input unchanged when it is already detoasted.
+        let copy = unsafe { pg_sys::pg_detoast_datum_copy(datum.cast_mut_ptr()) };
+        Self(copy.cast())
+    }
+}
+
 impl FromDatum for RawJsonb {
+    // `from_polymorphic_datum` hands out a pointer into the Datum when it is
+    // already detoasted, so the safe accessors in this module read the Datum's
+    // memory. pgrx therefore needs the copying path below wherever a value may
+    // outlive its source, such as an array element or a heap tuple attribute.
+    const POINTS_INTO_DATUM: bool = true;
+
     unsafe fn from_polymorphic_datum(
         datum: pg_sys::Datum,
         is_null: bool,
@@ -67,19 +86,31 @@ impl FromDatum for RawJsonb {
         let detoasted = unsafe { pg_sys::pg_detoast_datum(datum.cast_mut_ptr()) };
         Some(Self(detoasted.cast()))
     }
+
+    unsafe fn from_datum_in_memory_context(
+        mut memory_context: PgMemoryContexts,
+        datum: pg_sys::Datum,
+        is_null: bool,
+        _: pg_sys::Oid,
+    ) -> Option<Self> {
+        if is_null {
+            return None;
+        }
+        memory_context.switch_to(|_| Some(unsafe { Self::copied_from(datum) }))
+    }
 }
 
-// Reason: mirrors pgrx's own `UnboxDatum for JsonB`, which is what lets a type be
-// an array element (`Array<RawJsonb>`). The GAT carries the source datum's
-// lifetime; the conversion defers to `FromDatum`, which detoasts. `RawJsonb`
-// holds only a raw pointer, so it satisfies `Self: 'src` for any `'src`.
+// Reason: this is what lets `RawJsonb` be an array element (`Array<RawJsonb>`).
+// `As<'src>` does not name `'src`, so the trait requires that the value not let
+// safe code read the source Datum's memory: arrays hand out elements that can
+// outlive the array. Each element is therefore a detoasted copy of its own.
 unsafe impl pgrx::datum::UnboxDatum for RawJsonb {
     type As<'src> = Self;
     unsafe fn unbox<'src>(d: pgrx::datum::Datum<'src>) -> Self::As<'src>
     where
         Self: 'src,
     {
-        Self::from_datum(d.sans_lifetime(), false).unwrap()
+        unsafe { Self::copied_from(d.sans_lifetime()) }
     }
 }
 
@@ -93,17 +124,9 @@ impl IntoDatum for RawJsonb {
     }
 }
 
-// Reason: the safety contract is that the SQL type named here matches the Rust
-// type's datum representation. `RawJsonb` is a `*mut Jsonb`, which is exactly
-// what a `jsonb` Datum is.
-unsafe impl SqlTranslatable for RawJsonb {
-    fn argument_sql() -> Result<SqlMapping, ArgumentError> {
-        Ok(SqlMapping::literal("jsonb"))
-    }
-    fn return_sql() -> Result<Returns, ReturnsError> {
-        Ok(Returns::One(SqlMapping::literal("jsonb")))
-    }
-}
+// `RawJsonb` is a `*mut Jsonb`, which is exactly what a `jsonb` Datum is. `jsonb`
+// is a built-in type, so the macro marks it as external to this extension.
+impl_sql_translatable!(RawJsonb, "jsonb");
 
 // pgrx generates the C entry point from these two traits. Both are normally
 // supplied by macros private to pgrx, so they are written out here; each simply
@@ -3468,6 +3491,35 @@ mod tests {
         .expect("SPI ok")
         .expect("not null");
         assert!(same, "binary merge disagreed with the serde implementation");
+    }
+
+    /// Elements unboxed from a `jsonb[]` must stay readable after the array and
+    /// the SPI call that produced it are gone. pgrx's `UnboxDatum` contract
+    /// requires it, because `Vec<T>` keeps elements past the array's lifetime.
+    #[pg_test]
+    fn unboxed_array_elements_outlive_their_array() {
+        let docs = [
+            r#"{"a":1}"#,
+            r#"{"b":[1,2,3],"c":{"d":"x"}}"#,
+            "[]",
+            r#""s""#,
+        ];
+        let literal = docs
+            .iter()
+            .map(|d| format!("'{d}'::jsonb"))
+            .collect::<Vec<_>>()
+            .join(",");
+        let elements = Spi::get_one::<Vec<super::RawJsonb>>(&format!("SELECT ARRAY[{literal}]"))
+            .expect("SPI ok")
+            .expect("not null");
+        assert_eq!(elements.len(), docs.len());
+        for (element, expected) in elements.into_iter().zip(docs) {
+            let datum = element.into_datum().expect("jsonb is never null here");
+            // Reason: `datum` is the `jsonb` Datum `RawJsonb` just produced.
+            let read = unsafe { pgrx::JsonB::from_datum(datum, false) }.expect("not null");
+            let want: serde_json::Value = serde_json::from_str(expected).expect("valid json");
+            assert_eq!(read.0, want);
+        }
     }
 
     /// Multi-row update: the whole result set must agree with the serde original,

@@ -1,6 +1,5 @@
 [build]
 jobs = 8
-rustflags = ["--check-cfg=cfg(pgrx_embed)"]
 
 [profile.release]
 opt-level = 3
