@@ -1,7 +1,7 @@
 # Dockerfile for jsonb_delta PostgreSQL Extension
 # Multi-stage build optimized for security scanning
 
-ARG PG_MAJOR=18
+ARG PG_MAJOR=19
 
 FROM rust:1-slim-bookworm AS base
 
@@ -12,8 +12,10 @@ ARG PG_MAJOR
 RUN apt-get update && apt-get install -y --no-install-recommends \
         build-essential \
         ca-certificates \
+        clang \
         curl \
         libclang-dev \
+        llvm \
         pkg-config \
     && install -d /usr/share/postgresql-common/pgdg \
     && curl -fsSL -o /usr/share/postgresql-common/pgdg/apt.postgresql.org.asc \
@@ -25,7 +27,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     && rm -rf /var/lib/apt/lists/*
 
 # Install pgrx
-RUN cargo install --locked cargo-pgrx --version 0.17.0
+RUN cargo install --locked cargo-pgrx --version 0.20.1
 
 FROM base AS builder
 
@@ -55,7 +57,7 @@ RUN apt-get update && \
 # Labels for security scanning
 LABEL org.opencontainers.image.title="jsonb_delta"
 LABEL org.opencontainers.image.description="Efficient JSONB delta and patch operations for PostgreSQL"
-LABEL org.opencontainers.image.version="0.3.2"
+LABEL org.opencontainers.image.version="0.4.0"
 LABEL org.opencontainers.image.vendor="Evolution Digitale"
 LABEL org.opencontainers.image.licenses="PostgreSQL"
 LABEL org.opencontainers.image.source="https://github.com/evoludigit/jsonb_delta"
