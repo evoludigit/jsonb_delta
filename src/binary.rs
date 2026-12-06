@@ -3493,6 +3493,51 @@ mod tests {
         assert!(same, "binary merge disagreed with the serde implementation");
     }
 
+    /// The jsonb construction shapes that PostgreSQL 19's `pushJsonbValue` rewrite
+    /// touched, pinned to literal results rather than to the serde oracles: a
+    /// duplicate key resolved last-wins, nested containers spliced as a VALUE or
+    /// an ELEM, raw scalars pushed as a VALUE and as an ELEM, empty containers,
+    /// and containers built from serde values.
+    #[pg_test]
+    fn builder_shapes_produce_expected_documents() {
+        let cases = [
+            (
+                r#"jsonb_merge_shallow('{"a":1,"b":2}','{"b":{"x":[1,{}]},"c":[]}')"#,
+                r#"{"a":1,"b":{"x":[1,{}]},"c":[]}"#,
+            ),
+            (
+                r#"jsonb_smart_patch_scalar('{"a":1,"n":{"k":true}}','{"a":"x"}')"#,
+                r#"{"a":"x","n":{"k":true}}"#,
+            ),
+            (
+                r#"jsonb_delta_set_path('{"a":[1]}','a[3]','"s"')"#,
+                r#"{"a":[1,null,null,"s"]}"#,
+            ),
+            (r"jsonb_delta_set_path('{}','a.b','1')", r#"{"a":{"b":1}}"#),
+            (
+                r#"jsonb_array_delete_where('{"a":[{"id":1}]}','a','id','1')"#,
+                r#"{"a":[]}"#,
+            ),
+            (
+                r#"jsonb_deep_merge('{"a":{"x":1,"y":2}}','{"a":{"y":3}}')"#,
+                r#"{"a":{"x":1,"y":3}}"#,
+            ),
+            (
+                r#"jsonb_apply_changeset('{}','[{"op":"set","path":"e","value":{"o":{},"l":[]}}]')"#,
+                r#"{"e":{"o":{},"l":[]}}"#,
+            ),
+        ];
+        for (call, expected) in cases {
+            let got = Spi::get_one::<String>(&format!("SELECT {call}::text"))
+                .expect("SPI ok")
+                .expect("not null");
+            let want = Spi::get_one::<String>(&format!("SELECT '{expected}'::jsonb::text"))
+                .expect("SPI ok")
+                .expect("not null");
+            assert_eq!(got, want, "{call}");
+        }
+    }
+
     /// Elements unboxed from a `jsonb[]` must stay readable after the array and
     /// the SPI call that produced it are gone. pgrx's `UnboxDatum` contract
     /// requires it, because `Vec<T>` keeps elements past the array's lifetime.
