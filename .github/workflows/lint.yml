@@ -8,6 +8,8 @@ on:
 
 env:
   CARGO_TERM_COLOR: always
+  # cargo-pgrx must match the pgrx crate pinned in Cargo.toml.
+  PGRX_VERSION: "0.20.1"
 
 jobs:
   format:
@@ -51,16 +53,16 @@ jobs:
           sudo /usr/share/postgresql-common/pgdg/apt.postgresql.org.sh -y
 
           sudo apt-get update
-          sudo apt-get install -y postgresql-server-dev-18 libreadline-dev
+          sudo apt-get install -y postgresql-server-dev-19 libreadline-dev clang llvm libclang-dev
 
       - name: Install cargo-pgrx
-        run: cargo install --locked cargo-pgrx --version 0.17.0
+        run: cargo install --locked cargo-pgrx --version "$PGRX_VERSION"
 
       - name: Initialize pgrx
         run: cargo pgrx init
 
       - name: Run Clippy
-        run: cargo clippy --no-default-features --features pg18 --all-targets -- -D warnings
+        run: cargo clippy --no-default-features --features pg19 --all-targets -- -D warnings
 
   clippy-strict:
     name: Rust Clippy (Strict)
@@ -90,17 +92,17 @@ jobs:
           sudo /usr/share/postgresql-common/pgdg/apt.postgresql.org.sh -y
 
           sudo apt-get update
-          sudo apt-get install -y postgresql-server-dev-18 libreadline-dev
+          sudo apt-get install -y postgresql-server-dev-19 libreadline-dev clang llvm libclang-dev
 
       - name: Install cargo-pgrx
-        run: cargo install --locked cargo-pgrx --version 0.17.0
+        run: cargo install --locked cargo-pgrx --version "$PGRX_VERSION"
 
       - name: Initialize pgrx
         run: cargo pgrx init
 
       - name: Run Clippy (strict mode)
         run: |
-          cargo clippy --no-default-features --features pg18 --all-targets -- \
+          cargo clippy --no-default-features --features pg19 --all-targets -- \
             -W clippy::all \
             -W clippy::pedantic \
             -W clippy::nursery \
@@ -146,10 +148,10 @@ jobs:
           sudo /usr/share/postgresql-common/pgdg/apt.postgresql.org.sh -y
 
           sudo apt-get update
-          sudo apt-get install -y postgresql-server-dev-18 libreadline-dev
+          sudo apt-get install -y postgresql-server-dev-19 libreadline-dev clang llvm libclang-dev
 
       - name: Install cargo-pgrx
-        run: cargo install --locked cargo-pgrx --version 0.17.0
+        run: cargo install --locked cargo-pgrx --version "$PGRX_VERSION"
 
       - name: Initialize pgrx
         run: cargo pgrx init
@@ -248,10 +250,10 @@ jobs:
           sudo /usr/share/postgresql-common/pgdg/apt.postgresql.org.sh -y
 
           sudo apt-get update
-          sudo apt-get install -y postgresql-server-dev-18 libreadline-dev
+          sudo apt-get install -y postgresql-server-dev-19 libreadline-dev clang llvm libclang-dev
 
       - name: Install cargo-pgrx
-        run: cargo install --locked cargo-pgrx --version 0.17.0
+        run: cargo install --locked cargo-pgrx --version "$PGRX_VERSION"
 
       - name: Initialize pgrx
         run: cargo pgrx init
