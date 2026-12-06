@@ -41,7 +41,7 @@ BENCH_TYPE="${BENCH_TYPE:-ccx13}"          # dedicated vCPU, 2 vCPU / 8 GB
 BENCH_LOCATION="${BENCH_LOCATION:-nbg1}"
 BENCH_IMAGE="${BENCH_IMAGE:-ubuntu-24.04}"
 BENCH_PG_MAJOR="${BENCH_PG_MAJOR:-17}"
-BENCH_PGRX_VERSION="${BENCH_PGRX_VERSION:-0.17.0}"
+BENCH_PGRX_VERSION="${BENCH_PGRX_VERSION:-0.20.1}"
 BENCH_LABEL="purpose=jsonb-delta-bench"
 BENCH_SSH_KEY="${BENCH_SSH_KEY:-}"          # name of the key registered in hcloud
 BENCH_SSH_IDENTITY="${BENCH_SSH_IDENTITY:-}" # local private key matching it
@@ -165,7 +165,7 @@ set -euo pipefail
 export DEBIAN_FRONTEND=noninteractive
 apt-get update -qq
 apt-get install -y -qq curl ca-certificates gnupg build-essential git pkg-config \
-    libssl-dev libclang-dev flex bison libreadline-dev zlib1g-dev
+    libssl-dev clang llvm libclang-dev flex bison libreadline-dev zlib1g-dev
 install -d /usr/share/postgresql-common/pgdg
 curl -fsSL -o /usr/share/postgresql-common/pgdg/apt.postgresql.org.asc \
     https://www.postgresql.org/media/keys/ACCC4CF8.asc

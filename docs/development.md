@@ -2,15 +2,17 @@
 
 ## Prerequisites
 
-- Rust 1.83+ (install via [rustup](https://rustup.rs))
-- PostgreSQL 14–18 with dev headers (see [COMPATIBILITY.md](COMPATIBILITY.md))
-- cargo-pgrx 0.17.0
+- Rust 1.99.1+ (install via [rustup](https://rustup.rs))
+- PostgreSQL 15–19 with dev headers (see [COMPATIBILITY.md](COMPATIBILITY.md))
+- cargo-pgrx 0.20.1
+- `clang`, `llvm` and `libclang` of the same major version (pgrx generates
+  Rust from PostgreSQL's C headers; on Debian/Ubuntu: `apt install clang llvm libclang-dev`)
 
 ## Setup
 
 ```bash
 # Install pgrx
-cargo install --locked cargo-pgrx
+cargo install --locked cargo-pgrx --version 0.20.1
 
 # Initialize pgrx
 cargo pgrx init
@@ -63,9 +65,6 @@ src/
     ├── jsonb_merge_shallow  # Core merge function
     └── tests                # Rust unit tests
 
-src/bin/
-└── pgrx_embed.rs       # SQL generation binary
-
 test/
 ├── sql/                # SQL integration tests
 ├── expected/           # Expected test output
@@ -103,7 +102,7 @@ tail -f ~/.pgrx/data-17/logfile
 
 ## CI/CD
 
-All commits are tested against PostgreSQL 14–18 via GitHub Actions.
+All commits are tested against PostgreSQL 15–19 via GitHub Actions.
 
 Workflows:
 - `.github/workflows/test.yml` - Multi-version PostgreSQL testing

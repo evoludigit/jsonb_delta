@@ -5,6 +5,37 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.4.0]
+
+> Adds PostgreSQL 19. **The SQL contract does not change**: the 16 functions,
+> their signatures, volatility, strictness and parallel safety are those of
+> 0.3.2, and `ALTER EXTENSION jsonb_delta UPDATE TO '0.4.0'` only advances the
+> version label. The minor version moves because the supported range and the
+> build toolchain change.
+
+### Added
+- **PostgreSQL 19 is tested and released.** 19 joins the CI test and release
+  matrices, so tagged releases ship a prebuilt `jsonb_delta-<tag>-pg19.tar.gz`,
+  and it is now the default build target (issue #38).
+
+### Changed
+- Built on pgrx 0.20.1 (was 0.17.0). Building from source needs Rust 1.99.1 or
+  newer and a `clang`/`libclang`/`llvm` of matching major version.
+- PostgreSQL 19 replaced the C API that builds jsonb values (`pushJsonbValue`
+  now takes a `JsonbInState`). jsonb construction goes through one internal
+  builder that targets either API, so behavior is the same on every major.
+- Schema generation needs no separate `pgrx_embed` binary any more.
+- pgrx 0.20 emits the install script's functions in a different order; the
+  definitions themselves are unchanged.
+
+### Removed
+- **PostgreSQL 14**, which reached end-of-life in November 2026 and which pgrx
+  0.20 no longer supports. PostgreSQL 14 users stay on 0.3.2.
+
+### Fixed
+- `jsonb[]` arguments (`jsonb_array_update_multi_row`) are copied per element
+  rather than read in place, as pgrx 0.20's stricter datum contract requires.
+
 ## [0.3.2]
 
 > A packaging release. **The extension's behavior does not change** — the SQL

@@ -9,7 +9,7 @@ Efficient JSONB delta and patch operations for PostgreSQL
 [![Benchmark](https://github.com/evoludigit/jsonb_delta/actions/workflows/benchmark.yml/badge.svg)](https://github.com/evoludigit/jsonb_delta/actions/workflows/benchmark.yml)
 
 <!-- Project Info Badges -->
-[![PostgreSQL](https://img.shields.io/badge/PostgreSQL-13--18-blue.svg)](https://www.postgresql.org/)
+[![PostgreSQL](https://img.shields.io/badge/PostgreSQL-15--19-blue.svg)](https://www.postgresql.org/)
 [![Rust](https://img.shields.io/badge/Rust-1.70+-orange.svg)](https://www.rust-lang.org/)
 [![License](https://img.shields.io/badge/License-PostgreSQL-blue.svg)](LICENSE)
 [![Version](https://img.shields.io/badge/version-0.1.0-green)](changelog.md)
@@ -155,7 +155,7 @@ jsonb_delta uses single-pass iteration with minimal allocations.
 - ⚡ **1.6–3.9× faster** than native SQL re-aggregation for surgical update/delete ([benchmarks](benchmarks/2026-07-21-issue15-ccx13.md))
 - 🎯 **Surgical updates** - modify only what changed
 - 🛡️ **Null-safe** - graceful handling of missing paths/keys
-- 🔧 **Production-ready** - tested in CI on PostgreSQL 14–18 ([compatibility](docs/COMPATIBILITY.md))
+- 🔧 **Production-ready** - tested in CI on PostgreSQL 15–19 ([compatibility](docs/COMPATIBILITY.md))
 - 📦 **Zero dependencies** - pure Rust with pgrx
 
 ---
@@ -399,12 +399,13 @@ Array Size: 1000 elements
 
 | PostgreSQL Version | Status | Performance |
 |-------------------|--------|-------------|
-| 18.x (latest) | ✅ Full Support | Optimal |
+| 19.x (latest) | ✅ Full Support | Optimal |
+| 18.x | ✅ Full Support | Optimal |
 | 17.x | ✅ Full Support | Optimal |
 | 16.x | ✅ Full Support | Optimal |
 | 15.x | ✅ Full Support | Optimal |
-| 14.x | ✅ Full Support | Optimal |
-| 13.x | ✅ Full Support | Optimal |
+| 14.x | ⛔ Dropped in 0.4.0 (use 0.3.2) | — |
+| 13.x | ⛔ Dropped in 0.3.0 (use 0.2.x) | — |
 
 ### System Requirements
 
@@ -508,9 +509,9 @@ Optimize materialized view maintenance with surgical JSONB updates.
 
 ## Requirements
 
-- PostgreSQL 14–18 (see [COMPATIBILITY.md](docs/COMPATIBILITY.md))
+- PostgreSQL 15–19 (see [COMPATIBILITY.md](docs/COMPATIBILITY.md))
 - Rust 1.70+ (for building from source)
-- pgrx 0.17.0
+- pgrx 0.20.1
 
 ---
 

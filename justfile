@@ -3,7 +3,7 @@
 # Usage: just test, just check, just install
 
 # Default PostgreSQL version for local testing
-PG_VERSION := "18"
+PG_VERSION := "19"
 
 # Crate version — the single source of truth for the extension version
 VERSION := `grep -m1 '^version' Cargo.toml | cut -d'"' -f2`
@@ -108,6 +108,6 @@ dev: fix build
 # Initialize pgrx for first-time setup
 init:
     @echo "→ Initializing pgrx..."
-    @cargo install cargo-pgrx --locked --version 0.17.0
+    @cargo install cargo-pgrx --locked --version 0.20.1
     @cargo pgrx init
     @echo "✅ pgrx initialized"

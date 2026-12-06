@@ -1,6 +1,6 @@
 [package]
 name = "jsonb_delta"
-version = "0.3.2"
+version = "0.4.0"
 edition = "2021"
 authors = ["Lionel Hamayon <lionel.hamayon@evolution-digitale.fr>"]
 license = "PostgreSQL"
@@ -11,26 +11,22 @@ repository = "https://github.com/evoludigit/jsonb_delta"
 [lib]
 crate-type = ["cdylib", "lib"]
 
-[[bin]]
-name = "pgrx_embed_jsonb_delta"
-path = "./src/bin/pgrx_embed.rs"
-
 [dependencies]
-pgrx = "=0.17.0"
+pgrx = "=0.20.1"
 serde = { version = "1.0", features = ["derive"] }
 serde_json = "1.0"
 
 [features]
-default = ["pg18"]
-pg14 = ["pgrx/pg14"]
+default = ["pg19"]
 pg15 = ["pgrx/pg15"]
 pg16 = ["pgrx/pg16"]
 pg17 = ["pgrx/pg17"]
 pg18 = ["pgrx/pg18"]
+pg19 = ["pgrx/pg19"]
 pg_test = []
 
 [dev-dependencies]
-pgrx-tests = "0.17.0"
+pgrx-tests = "=0.20.1"
 quickcheck = "1.0"
 quickcheck_macros = "1.0"
 arbitrary = "1.3"
