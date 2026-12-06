@@ -90,8 +90,8 @@ them.
 ### Technology Stack
 
 - **Language**: Rust (Edition 2021)
-- **Framework**: [pgrx](https://github.com/pgcentralfoundation/pgrx) 0.17.0
-- **Target**: PostgreSQL 14–18 (see [COMPATIBILITY.md](COMPATIBILITY.md))
+- **Framework**: [pgrx](https://github.com/pgcentralfoundation/pgrx) 0.20.1
+- **Target**: PostgreSQL 15–19 (see [COMPATIBILITY.md](COMPATIBILITY.md))
 - **Build**: cargo + cargo-pgrx
 
 ### Core Algorithm: Array Update

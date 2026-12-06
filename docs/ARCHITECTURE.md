@@ -340,7 +340,7 @@ Currently, upgrades require:
 
 ```toml
 [dependencies]
-pgrx = "0.17.0"
+pgrx = "=0.20.1"
 serde_json = "1.0"
 ```
 
@@ -348,15 +348,15 @@ serde_json = "1.0"
 
 ```toml
 [features]
-pg14 = ["pgrx/pg14"]
+pg15 = ["pgrx/pg15"]
 ...
-pg18 = ["pgrx/pg18"]
+pg19 = ["pgrx/pg19"]
 ```
 
 **Build command**:
 
 ```bash
-cargo pgrx install --pg-config=/usr/bin/pg_config --features pg18
+cargo pgrx install --pg-config=/usr/bin/pg_config --features pg19
 ```
 
 ## Future Architecture Improvements

@@ -42,7 +42,7 @@ Enhancement suggestions are welcome! Please provide:
    curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh
 
    # Install pgrx
-   cargo install --locked cargo-pgrx --version 0.17.0
+   cargo install --locked cargo-pgrx --version 0.20.1
    cargo pgrx init
 
    # Install just (task runner)
@@ -123,7 +123,7 @@ Enhancement suggestions are welcome! Please provide:
 
 ### PostgreSQL Compatibility
 
-- Test against multiple PostgreSQL versions (14–18, see [COMPATIBILITY.md](docs/COMPATIBILITY.md))
+- Test against multiple PostgreSQL versions (15–19, see [COMPATIBILITY.md](docs/COMPATIBILITY.md))
 - Use pgrx features appropriately
 - Document version-specific behavior
 
