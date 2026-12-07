@@ -39,12 +39,20 @@ SELECT jsonb_deep_merge(
 );
 
 -- Test 6: Array index bound enforcement
-SELECT jsonb_delta_set_path(
-    '{"a": []}'::jsonb,
-    'a[200000]',
-    '1'::jsonb
-);
--- Expected: ERROR containing "Array index"
+DO $$
+BEGIN
+    PERFORM jsonb_delta_set_path(
+        '{"a": []}'::jsonb,
+        'a[200000]',
+        '1'::jsonb
+    );
+    RAISE EXCEPTION 'Expected error but got none';
+EXCEPTION WHEN OTHERS THEN
+    IF sqlerrm NOT LIKE '%Array index%' THEN
+        RAISE EXCEPTION 'Unexpected error: %', sqlerrm;
+    END IF;
+END $$;
+SELECT 'test_array_index_bound_enforced' AS passed;
 
 -- Test 7: Empty match_key rejected
 DO $$

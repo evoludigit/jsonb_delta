@@ -86,7 +86,7 @@ jobs:
           # Run all test files
           for test_file in test/sql/*.sql; do
             echo "Running $test_file..."
-            sudo -u postgres psql -p "$PG_PORT" -d test_jsonb_delta -f "$test_file" > "test_output_$(basename $test_file).txt" 2>&1
+            sudo -u postgres psql -p "$PG_PORT" -d test_jsonb_delta -v ON_ERROR_STOP=1 -f "$test_file" > "test_output_$(basename $test_file).txt" 2>&1
 
             if [ $? -ne 0 ]; then
               echo "❌ FAILED: $test_file"
@@ -99,7 +99,7 @@ jobs:
 
           # Run v0.1.0 smoke tests
           echo "Running v0.1.0 smoke tests..."
-          sudo -u postgres psql -p "$PG_PORT" -d test_jsonb_delta -f test/smoke_test_v0.1.0.sql > test_output_smoke_v0.1.0.txt 2>&1
+          sudo -u postgres psql -p "$PG_PORT" -d test_jsonb_delta -v ON_ERROR_STOP=1 -f test/smoke_test_v0.1.0.sql > test_output_smoke_v0.1.0.txt 2>&1
 
           if [ $? -ne 0 ]; then
             echo "❌ FAILED: v0.1.0 smoke tests"

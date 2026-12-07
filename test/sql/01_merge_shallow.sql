@@ -1,7 +1,7 @@
 -- Test Suite: jsonb_merge_shallow()
 -- Expected: All tests pass
 
-CREATE EXTENSION jsonb_delta;
+CREATE EXTENSION IF NOT EXISTS jsonb_delta;
 
 -- Test 1: Basic merge
 SELECT jsonb_merge_shallow(

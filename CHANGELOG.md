@@ -5,6 +5,22 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### Fixed
+
+- `jsonb_array_update_where` and `jsonb_smart_patch_array` again reject a
+  non-object `updates` / `source` with `updates argument must be a JSONB object,
+  got: <type>`, as they did before 0.3.0. From 0.3.0 to 0.4.0 they returned the
+  document unchanged instead (#40).
+- `jsonb_array_update_where` again enforces the documented 1000-level depth cap
+  on `updates`.
+- `jsonb_array_update_where` and `jsonb_smart_patch_array` again name the type
+  found in their non-array-path error (`does not point to an array, found:
+  number`).
+- CI runs the SQL test files with `ON_ERROR_STOP=1`, so a failing case now fails
+  the job. Two test files that had been failing unnoticed are fixed.
+
 ## [0.4.0]
 
 > Adds PostgreSQL 19. **The SQL contract does not change**: the 16 functions,
