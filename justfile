@@ -33,10 +33,10 @@ test-sql:
     echo "→ Running SQL tests..."
     for file in test/sql/*.sql; do
         echo "  → $(basename $file)..."
-        psql -d test_jsonb_delta -f "$file" >/dev/null || exit 1
+        psql -d test_jsonb_delta -v ON_ERROR_STOP=1 -f "$file" >/dev/null || exit 1
     done
     echo "→ Running smoke test..."
-    psql -d test_jsonb_delta -f test/smoke_test_v0.1.0.sql >/dev/null || exit 1
+    psql -d test_jsonb_delta -v ON_ERROR_STOP=1 -f test/smoke_test_v0.1.0.sql >/dev/null || exit 1
     echo "✅ All SQL tests passed"
 
 # Test the packaged upgrade path (0.1.0 -> current)

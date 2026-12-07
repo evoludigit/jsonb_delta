@@ -525,27 +525,46 @@ unsafe fn rebuild_with_array_transform(
     }
 }
 
-/// Whether `array_path` names an array at the top level of `doc`.
+/// Whether `array_path` names an array at the top level of `doc`: `None` when the
+/// key is absent, `Some(Err(type name))` when it holds something else.
 ///
-/// The two callers disagree about what to do when it does not, so this reports
-/// rather than decides: `jsonb_array_update_where` errors, while
-/// `jsonb_array_delete_where` returns the document untouched. Both behaviours are
-/// preserved exactly.
+/// The callers word the error differently (only the batch function omits the
+/// type), so this reports rather than decides.
 ///
 /// # Safety
 ///
 /// `doc` must be a valid object container outliving the call.
-unsafe fn array_at(doc: *mut pg_sys::JsonbContainer, array_path: &str) -> Option<bool> {
+unsafe fn array_at(
+    doc: *mut pg_sys::JsonbContainer,
+    array_path: &str,
+) -> Option<Result<(), &'static str>> {
     unsafe {
         let mut key = key_value(array_path);
         let found = pg_sys::findJsonbValueFromContainer(doc, pg_sys::JB_FOBJECT, &raw mut key);
         if found.is_null() {
             return None;
         }
-        Some(
-            (*found).type_ == pg_sys::jbvType::jbvBinary
-                && (*(*found).val.binary.data).header & pg_sys::JB_FARRAY != 0,
-        )
+        let is_array = (*found).type_ == pg_sys::jbvType::jbvBinary
+            && (*(*found).val.binary.data).header & pg_sys::JB_FARRAY != 0;
+        Some(if is_array {
+            Ok(())
+        } else {
+            Err(jsonb_type_name(&*found))
+        })
+    }
+}
+
+/// Raise the serde versions' error unless `updates` is an object. Merging a
+/// non-object would otherwise be a silent no-op.
+///
+/// # Safety
+///
+/// `updates` must wrap a live, detoasted document.
+unsafe fn require_object_updates(updates: &RawJsonb) {
+    if !is_object(updates) {
+        // Reason: reading the root value dereferences the detoasted datum.
+        let found = unsafe { jsonb_type_name(&root_as_value(updates)) };
+        error!("updates argument must be a JSONB object, got: {}", found);
     }
 }
 
@@ -596,9 +615,21 @@ fn jsonb_array_update_where(
         // Matches the serde implementation, which errors rather than no-ops here.
         match array_at(target.container(), array_path) {
             None => error!("Path '{}' does not exist in document", array_path),
-            Some(false) => error!("Path '{}' does not point to an array", array_path),
-            Some(true) => {}
+            Some(Err(found)) => error!(
+                "Path '{}' does not point to an array, found: {}",
+                array_path, found
+            ),
+            Some(Ok(())) => {}
         }
+        // Validated whether or not an element matches, as the serde version does.
+        if !depth_within(&root_as_value(&updates), 0, crate::MAX_JSONB_DEPTH) {
+            error!(
+                "JSONB nesting too deep (max {}, found depth {})",
+                crate::MAX_JSONB_DEPTH,
+                crate::MAX_JSONB_DEPTH + 1
+            );
+        }
+        require_object_updates(&updates);
         let mv = root_as_value(&match_value);
         RawJsonb(rebuild_with_array_transform(
             target.container(),
@@ -687,9 +718,13 @@ fn jsonb_smart_patch_array(
     unsafe {
         match array_at(target.container(), array_path) {
             None => error!("Path '{}' does not exist in document", array_path),
-            Some(false) => error!("Path '{}' does not point to an array", array_path),
-            Some(true) => {}
+            Some(Err(found)) => error!(
+                "Path '{}' does not point to an array, found: {}",
+                array_path, found
+            ),
+            Some(Ok(())) => {}
         }
+        require_object_updates(&source);
         let mv = root_as_value(&match_value);
         RawJsonb(rebuild_with_array_transform(
             target.container(),
@@ -733,8 +768,8 @@ fn jsonb_array_update_where_batch(
         // The serde version raises on all three of these rather than no-oping.
         match array_at(target.container(), array_path) {
             None => error!("Path '{}' does not exist in document", array_path),
-            Some(false) => error!("Path '{}' does not point to an array", array_path),
-            Some(true) => {}
+            Some(Err(_)) => error!("Path '{}' does not point to an array", array_path),
+            Some(Ok(())) => {}
         }
         if (*updates_array.container()).header & pg_sys::JB_FARRAY == 0 {
             error!("updates_array must be a JSONB array");
@@ -2673,6 +2708,51 @@ mod tests {
         Spi::run("SELECT jsonb_array_update_where('{\"p\":[]}','p','','1','{}')").expect("SPI ok");
     }
 
+    /// A non-object `updates` raises exactly as in serde, whether or not an
+    /// element matches. The check runs after the path checks, so a missing or
+    /// non-array path still reports first.
+    #[pg_test]
+    fn array_update_updates_errors_match_serde() {
+        for (ak, mv, up) in [
+            ("posts", "2", "[1,2,3]"),
+            ("posts", "2", "5"),
+            ("posts", "2", r#""s""#),
+            ("posts", "2", "null"),
+            ("posts", "2", "true"),
+            ("posts", "99", "[1]"),
+            ("nope", "2", "[1]"),
+            ("n", "2", "[1]"),
+        ] {
+            assert_same_outcome(
+                &format!("jsonb_array_update_where('{DOC}','{ak}','id','{mv}','{up}')"),
+                &format!("jsonb_array_update_where_reference('{DOC}','{ak}','id','{mv}','{up}')"),
+            );
+        }
+    }
+
+    /// `updates` deeper than the documented 1000-level cap raises, matched or
+    /// not; at the cap it merges. Asserted directly rather than against serde,
+    /// which trips its ~128-level parse limit first (see
+    /// `deep_merge_enforces_documented_depth_limit`).
+    #[pg_test]
+    fn array_update_enforces_documented_depth_limit() {
+        let nested = |n: usize| format!(r#"(repeat('{{"a":',{n})||'1'||repeat('}}',{n}))::jsonb"#);
+        for mv in ["2", "99"] {
+            assert_eq!(
+                outcome(&format!(
+                    "jsonb_array_update_where('{DOC}','posts','id','{mv}',{})",
+                    nested(1001)
+                )),
+                "ERROR: JSONB nesting too deep (max 1000, found depth 1001)"
+            );
+        }
+        let at_cap = outcome(&format!(
+            "jsonb_array_update_where('{DOC}','posts','id','2',{}) -> 'posts' -> 1 ? 'a'",
+            nested(1000)
+        ));
+        assert_eq!(at_cap, "true");
+    }
+
     #[pg_test]
     fn text_and_uuid_match_keys() {
         let doc = r#"{"posts":[{"id":"a-1","t":"x"},{"id":"3f2a-uuid","t":"y"}]}"#;
@@ -2729,6 +2809,24 @@ mod tests {
     fn smart_patch_array_errors_on_missing_path() {
         Spi::run("SELECT jsonb_smart_patch_array('{\"a\":1}','{}','nope','id','1')")
             .expect("SPI ok");
+    }
+
+    /// A non-object `source` and a non-array path raise exactly as in serde,
+    /// whether or not an element matches.
+    #[pg_test]
+    fn smart_patch_array_errors_match_serde() {
+        for (src, ak, mv) in [
+            ("[1,2,3]", "posts", "2"),
+            ("5", "posts", "2"),
+            ("null", "posts", "99"),
+            (r#"{"t":"Z"}"#, "n", "2"),
+            ("[1]", "nope", "2"),
+        ] {
+            assert_same_outcome(
+                &format!("jsonb_smart_patch_array('{DOC}','{src}','{ak}','id','{mv}')"),
+                &format!("jsonb_smart_patch_array_reference('{DOC}','{src}','{ak}','id','{mv}')"),
+            );
+        }
     }
 
     #[pg_test]
