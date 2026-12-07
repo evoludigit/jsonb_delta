@@ -47,8 +47,9 @@ incremental view maintenance. The compatibility contract is deliberately small:
 - **Optional at runtime.** pg_tviews degrades gracefully to full-row recomputation when
   jsonb_delta is absent, so a missing extension is never a hard failure.
 - **Any 0.3.x or 0.4.x works.** The SQL contract is unchanged across
-  `0.2.0 → 0.3.0 → 0.3.1 → 0.3.2 → 0.4.0`: the 0.3.x line is a binary-representation
-  rewrite plus packaging releases, and 0.4.0 is a rebuild on pgrx 0.20 for PostgreSQL 19.
+  `0.2.0 → 0.3.0 → 0.3.1 → 0.3.2 → 0.4.0 → 0.4.1`: the 0.3.x line is a binary-representation
+  rewrite plus packaging releases, 0.4.0 is a rebuild on pgrx 0.20 for PostgreSQL 19, and
+  0.4.1 is a bug-fix release.
   None of them changes the API, so pg_tviews needs no code change to move between them.
   The two extensions need not use the same pgrx version; each is a separate shared library.
 

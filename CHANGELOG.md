@@ -5,7 +5,11 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-## [Unreleased]
+## [0.4.1]
+
+> Bug-fix release. **The SQL contract does not change**: the 16 functions,
+> their signatures and markings are those of 0.4.0, and
+> `ALTER EXTENSION jsonb_delta UPDATE TO '0.4.1'` only advances the version.
 
 ### Fixed
 
@@ -18,6 +22,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `jsonb_array_update_where` and `jsonb_smart_patch_array` again name the type
   found in their non-array-path error (`does not point to an array, found:
   number`).
+- serde_json 1.0.157 (RUSTSEC-2026-0649, RUSTSEC-2026-0650).
 - CI runs the SQL test files with `ON_ERROR_STOP=1`, so a failing case now fails
   the job. Two test files that had been failing unnoticed are fixed.
 
