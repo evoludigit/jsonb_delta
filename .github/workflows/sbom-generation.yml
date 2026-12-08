@@ -196,15 +196,13 @@ jobs:
 
     - name: Attach SBOM to Release
       if: github.event_name == 'release'
-      uses: softprops/action-gh-release@v1
+      uses: softprops/action-gh-release@v3
       with:
         files: |
           jsonb_delta-${{ steps.version.outputs.version }}-sbom.json
           jsonb_delta-${{ steps.version.outputs.version }}-sbom.json.sig
           jsonb_delta-${{ steps.version.outputs.version }}-sbom.json.pem
           jsonb_delta-${{ steps.version.outputs.version }}-sbom.json.sha256
-      env:
-        GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
 
     - name: Summary
       run: |
