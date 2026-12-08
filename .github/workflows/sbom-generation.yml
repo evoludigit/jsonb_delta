@@ -2,17 +2,35 @@ name: SBOM Generation
 
 # Generate Software Bill of Materials (SBOM) for global supply chain security compliance
 # (US EO 14028, EU NIS2/CRA, PCI-DSS 4.0, ISO 27001)
-# Runs on releases and can be manually triggered
+#
+# Called by release.yml once the GitHub Release exists. A `release: published`
+# trigger would never fire: releases created with GITHUB_TOKEN do not start
+# other workflows. Can also be run by hand for an existing tag, e.g. to
+# backfill an older release (attach=true) or to dry-run (attach=false).
 
 on:
-  release:
-    types: [published]
+  workflow_call:
+    inputs:
+      version:
+        description: 'Release version, with or without the leading v (e.g. v0.4.1)'
+        required: true
+        type: string
+      attach:
+        description: 'Attach the SBOM files to the existing GitHub Release'
+        required: false
+        type: boolean
+        default: true
   workflow_dispatch:
     inputs:
       version:
-        description: 'Version to generate SBOM for (e.g., 0.3.1)'
+        description: 'Release version, with or without the leading v (e.g. 0.4.1); its tag must exist'
         required: true
         type: string
+      attach:
+        description: 'Attach the SBOM files to the existing GitHub Release'
+        required: false
+        type: boolean
+        default: false
 
 permissions:
   contents: write  # Required to upload release assets
@@ -24,8 +42,23 @@ jobs:
     runs-on: ubuntu-latest
 
     steps:
-    - name: Checkout repository
+    - name: Determine version
+      id: version
+      env:
+        INPUT_VERSION: ${{ inputs.version }}
+      run: |
+        VERSION="${INPUT_VERSION#v}"
+        if ! [[ "$VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.]+)?$ ]]; then
+          echo "::error::Invalid version '$INPUT_VERSION'"
+          exit 1
+        fi
+        echo "version=$VERSION" >> "$GITHUB_OUTPUT"
+        echo "Generating SBOM for version: $VERSION"
+
+    - name: Checkout the release tag
       uses: actions/checkout@v4
+      with:
+        ref: v${{ steps.version.outputs.version }}
 
     - name: Install Rust
       uses: dtolnay/rust-toolchain@stable
@@ -39,40 +72,30 @@ jobs:
           target
         key: ${{ runner.os }}-cargo-sbom-${{ hashFiles('**/Cargo.lock') }}
 
-    - name: Determine version
-      id: version
-      run: |
-        if [ "${{ github.event_name }}" = "release" ]; then
-          VERSION="${{ github.event.release.tag_name }}"
-          # Remove 'v' prefix if present
-          VERSION="${VERSION#v}"
-        else
-          VERSION="${{ github.event.inputs.version }}"
-        fi
-        echo "version=$VERSION" >> $GITHUB_OUTPUT
-        echo "Generating SBOM for version: $VERSION"
-
     - name: Install cargo-sbom (CycloneDX)
       run: |
-        cargo install cargo-sbom
+        cargo install --locked cargo-sbom --version 0.10.0
 
     - name: Generate SBOM (CycloneDX JSON)
       run: |
-        cargo sbom --output-format cyclonedx_json > "jsonb_delta-${{ steps.version.outputs.version }}-sbom.json"
+        cargo sbom --output-format cyclone_dx_json_1_6 > "jsonb_delta-${{ steps.version.outputs.version }}-sbom.json"
 
     - name: Add metadata to SBOM
       run: |
-        # Add project metadata using jq
+        # cargo-sbom already records the crate's own description, license and
+        # repository (from Cargo.toml) as a nested component; lift them to the
+        # root component and add the generation time and supplier.
         jq --arg version "${{ steps.version.outputs.version }}" \
            --arg timestamp "$(date -u +"%Y-%m-%dT%H:%M:%SZ")" \
-           '.metadata.timestamp = $timestamp |
+           '(.metadata.component.components[] | select(.name == "jsonb_delta")) as $crate |
+            .metadata.timestamp = $timestamp |
             .metadata.component.version = $version |
             .metadata.component.name = "jsonb_delta" |
             .metadata.component.type = "library" |
-            .metadata.component.description = "Incremental JSONB View Maintenance for PostgreSQL" |
-            .metadata.component.licenses = [{"license": {"id": "PostgreSQL"}}] |
+            .metadata.component.description = $crate.description |
+            .metadata.component.licenses = $crate.licenses |
             .metadata.authors = [{"name": "FraiseQL Team", "email": "security@fraiseql.com"}] |
-            .metadata.supplier = {"name": "Evolution Digitale", "url": ["https://github.com/fraiseql/jsonb_delta"]}' \
+            .metadata.supplier = {"name": "Evolution Digitale", "url": ["https://github.com/evoludigit/jsonb_delta"]}' \
           "jsonb_delta-${{ steps.version.outputs.version }}-sbom.json" > temp.json
         mv temp.json "jsonb_delta-${{ steps.version.outputs.version }}-sbom.json"
 
@@ -145,7 +168,7 @@ jobs:
         cosign verify-blob \
           --signature jsonb_delta-${{ steps.version.outputs.version }}-sbom.json.sig \
           --certificate jsonb_delta-${{ steps.version.outputs.version }}-sbom.json.pem \
-          --certificate-identity-regexp "https://github.com/fraiseql/jsonb_delta" \
+          --certificate-identity-regexp "https://github.com/evoludigit/jsonb_delta" \
           --certificate-oidc-issuer "https://token.actions.githubusercontent.com" \
           jsonb_delta-${{ steps.version.outputs.version }}-sbom.json
         ```
@@ -183,8 +206,8 @@ jobs:
 
         For SBOM-related questions or procurement inquiries:
         - Email: security@fraiseql.com
-        - Repository: https://github.com/fraiseql/jsonb_delta
-        - Documentation: https://github.com/fraiseql/jsonb_delta/tree/main/docs
+        - Repository: https://github.com/evoludigit/jsonb_delta
+        - Documentation: https://github.com/evoludigit/jsonb_delta/tree/main/docs
         EOF
 
     - name: Upload SBOM artifacts
@@ -194,10 +217,19 @@ jobs:
         path: sbom-artifacts/
         retention-days: 90
 
+    - name: Check the release exists
+      if: inputs.attach
+      env:
+        GH_TOKEN: ${{ github.token }}
+        TAG: v${{ steps.version.outputs.version }}
+      run: gh release view "$TAG" --repo "$GITHUB_REPOSITORY" --json tagName --jq .tagName
+
     - name: Attach SBOM to Release
-      if: github.event_name == 'release'
+      if: inputs.attach
       uses: softprops/action-gh-release@v3
       with:
+        tag_name: v${{ steps.version.outputs.version }}
+        fail_on_unmatched_files: true
         files: |
           jsonb_delta-${{ steps.version.outputs.version }}-sbom.json
           jsonb_delta-${{ steps.version.outputs.version }}-sbom.json.sig
@@ -205,20 +237,21 @@ jobs:
           jsonb_delta-${{ steps.version.outputs.version }}-sbom.json.sha256
 
     - name: Summary
+      env:
+        SBOM: jsonb_delta-${{ steps.version.outputs.version }}-sbom.json
+        VERSION: ${{ steps.version.outputs.version }}
       run: |
-        echo "## 📋 SBOM Generation Complete" >> $GITHUB_STEP_SUMMARY
-        echo "" >> $GITHUB_STEP_SUMMARY
-        echo "✅ **Version**: ${{ steps.version.outputs.version }}" >> $GITHUB_STEP_SUMMARY
-        echo "✅ **Format**: CycloneDX (JSON)" >> $GITHUB_STEP_SUMMARY
-        echo "✅ **Signed**: Cosign keyless (Sigstore)" >> $GITHUB_STEP_SUMMARY
-        echo "✅ **Compliance**: US EO 14028, EU NIS2/CRA, PCI-DSS 4.0, ISO 27001" >> $GITHUB_STEP_SUMMARY
-        echo "" >> $GITHUB_STEP_SUMMARY
-
-        # Count components
-        COMPONENT_COUNT=$(jq '.components | length' "jsonb_delta-${{ steps.version.outputs.version }}-sbom.json")
-        echo "📦 **Total Components**: $COMPONENT_COUNT" >> $GITHUB_STEP_SUMMARY
-
-        # Check licenses
-        echo "" >> $GITHUB_STEP_SUMMARY
-        echo "### 📥 Download Artifacts" >> $GITHUB_STEP_SUMMARY
-        echo "SBOM artifacts available in workflow artifacts section" >> $GITHUB_STEP_SUMMARY
+        COMPONENT_COUNT=$(jq '.components | length' "$SBOM")
+        {
+          echo "## 📋 SBOM Generation Complete"
+          echo ""
+          echo "✅ **Version**: $VERSION"
+          echo "✅ **Format**: CycloneDX (JSON)"
+          echo "✅ **Signed**: Cosign keyless (Sigstore)"
+          echo "✅ **Compliance**: US EO 14028, EU NIS2/CRA, PCI-DSS 4.0, ISO 27001"
+          echo ""
+          echo "📦 **Total Components**: $COMPONENT_COUNT"
+          echo ""
+          echo "### 📥 Download Artifacts"
+          echo "SBOM artifacts available in workflow artifacts section"
+        } >> "$GITHUB_STEP_SUMMARY"

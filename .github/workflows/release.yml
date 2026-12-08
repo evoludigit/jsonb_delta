@@ -102,3 +102,13 @@ jobs:
           body_path: release-notes.md
           draft: false
           prerelease: ${{ contains(github.ref, 'alpha') || contains(github.ref, 'beta') }}
+
+  sbom:
+    name: SBOM
+    needs: [create-release]
+    permissions:
+      contents: write  # attach the SBOM to the release
+      id-token: write  # Cosign keyless signing
+    uses: ./.github/workflows/sbom-generation.yml
+    with:
+      version: ${{ github.ref_name }}
