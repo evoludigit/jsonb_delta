@@ -303,23 +303,35 @@ See [`src/lib.rs`](../src/lib.rs) for implementation details.
 
 ## Benchmark Reproduction
 
-To run benchmarks yourself:
+Every benchmark recipe connects wherever `psql` does (`PGHOST`, `PGPORT`, …) and
+uses the `jsonb_delta_bench` database, so first install the extension into that
+server:
 
 ```bash
-# Install extension
-cargo pgrx install --release
-
-# Run benchmark suite
-psql -d postgres -f test/benchmark_array_update_where.sql
+just install /path/to/that/server/bin/pg_config   # or plain `just install`
 ```
 
-For repeatable A/B numbers with warm-up, N trials, and an output-equality guard,
-use the harness instead:
+| Command | What it does |
+|---------|--------------|
+| `just bench-setup` | Create `jsonb_delta_bench` and (re)load the fixtures from `test/fixtures/setup_benchmark_env.sql`. Safe to re-run. |
+| `just bench` | Fixtures, harness self-test (`test/bench/harness_test.sql`), then every harness scenario (`test/bench/scenarios_issue15.sql`, `scenarios_changeset.sql`): median and p95 per arm, a verdict, and no ratio when the arms' outputs differ. |
+| `just bench-suite` | Fixtures, then every `test/benchmark_*.sql` script. |
+| `just bench-smoke` | `test/benchmark_smoke.sh`: a fresh database, fixtures, harness self-test, then each script twice. Checks exit status only, never timing. |
+
+Run the scripts from the repository root: they `\i` the shared
+`test/fixtures/preamble.sql`, and psql resolves `\i` from the working directory.
+To run one script by hand:
 
 ```bash
-psql -d bench -f test/bench/harness.sql -f test/bench/scenarios_issue15.sql \
-  -c 'SELECT * FROM bench.run_all();' -c 'SELECT * FROM bench.report;'
+psql -d jsonb_delta_bench -f test/fixtures/setup_benchmark_env.sql
+psql -d jsonb_delta_bench -f test/benchmark_array_update_where.sql
 ```
+
+Only `just bench` (the harness) produces numbers worth comparing. The other
+scripts mix harness-driven cases with single-shot `\timing` output and are
+indicative only. Either way, a figure is publishable only when it is measured
+on a recorded machine profile, as in the dated artifact above, never on a laptop
+or a shared CI runner.
 
 ---
 
@@ -339,11 +351,11 @@ psql -d bench -f test/bench/harness.sql -f test/bench/scenarios_issue15.sql \
 
 ## Continuous Benchmarking
 
-Benchmarks are run automatically in CI on every commit:
-- [GitHub Actions Benchmark Workflow](../.github/workflows/benchmark.yml)
-- Results published to [benchmark history](https://github.com/your-org/jsonb_delta/actions/workflows/benchmark.yml)
-
-Benchmark regressions > 10% will fail the CI build.
+The [benchmark workflow](../.github/workflows/benchmark.yml) runs
+`test/benchmark_smoke.sh` on every pull request and every push to `main`. A
+script that errors, fails to re-run, or whose harness arms disagree fails the
+build. Timings are not checked: shared runners are too noisy for that, and
+published figures come from the dated artifacts in `benchmarks/`.
 
 ---
 
