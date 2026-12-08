@@ -2,9 +2,11 @@
 #
 # provision_bench_vps.sh — provision, use, and destroy the benchmark host.
 #
-# Phase 4 takes jsonb_delta's published performance numbers on a machine a third
-# party can rent, because "keyed to version + machine profile" is the actual
-# deliverable of issue #15 and a developer laptop is not a machine profile.
+# jsonb_delta's published performance numbers are taken on a machine a third
+# party can rent: a figure is reproducible only when it is keyed to a commit and
+# to a machine profile anyone can provision again, which a developer laptop is
+# not. Routine regression tracking belongs on a dedicated in-house box; this host
+# is for the occasional run that produces a dated artifact in benchmarks/.
 #
 # Provisioning and teardown live in this one file on purpose: a teardown step
 # that lives in someone's memory is a standing charge waiting to happen.
@@ -205,8 +207,8 @@ EOF
 # ---------------------------------------------------------------------------
 # profile — print the machine profile the results must be keyed to
 #
-# An unnamed machine profile makes numbers exactly as unverifiable as the ones
-# Phase 4 exists to replace, so this is a deliverable and not diagnostics.
+# Numbers without a named machine profile cannot be checked by anyone else, so
+# this is part of the deliverable, not diagnostics.
 # ---------------------------------------------------------------------------
 cmd_profile() {
     require_hcloud
@@ -346,8 +348,8 @@ cmd_down() {
 # ---------------------------------------------------------------------------
 # selftest — exercise every path that costs nothing
 #
-# Covers the two behaviours Phase 4 Cycle 2 specifies as its RED conditions:
-# `run` must fail loudly with no instance, and `down` must be idempotent.
+# Above all, `run` must fail loudly with no instance, and `down` must be
+# idempotent.
 # ---------------------------------------------------------------------------
 cmd_selftest() {
     require_hcloud
