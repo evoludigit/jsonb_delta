@@ -74,16 +74,56 @@ build:
     @echo "→ Building extension (debug)..."
     @cargo build
 
-# Build and install extension (release mode)
-install:
-    @echo "→ Installing extension (release)..."
-    @cargo pgrx install --release
+# Build and install extension (release mode); pass a pg_config path to target a specific PostgreSQL
+install pg_config="":
+    #!/usr/bin/env bash
+    set -euo pipefail
+    echo "→ Installing extension (release)..."
+    if [ -n "{{pg_config}}" ]; then
+        cargo pgrx install --release --pg-config "{{pg_config}}"
+    else
+        cargo pgrx install --release
+    fi
 
-# Run benchmarks
-bench:
-    @echo "→ Running benchmarks..."
-    @cargo pgrx install --release
-    @psql -d postgres -f test/benchmark_array_update_where.sql
+# Database the benchmark recipes use. They connect wherever psql does (PGHOST,
+# PGPORT, ...), so `just install` must target that server's pg_config.
+BENCH_DB := "jsonb_delta_bench"
+
+# Create BENCH_DB if needed and (re)load the benchmark fixtures; safe to re-run
+bench-setup:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    createdb {{BENCH_DB}} 2>/dev/null || true
+    psql -v ON_ERROR_STOP=1 -q -d {{BENCH_DB}} -c 'CREATE EXTENSION IF NOT EXISTS jsonb_delta;'
+    psql -v ON_ERROR_STOP=1 -q -d {{BENCH_DB}} -f test/fixtures/setup_benchmark_env.sql
+
+# Harness A/B scenarios: self-test, then median/p95 per scenario with verified outputs
+bench: bench-setup
+    #!/usr/bin/env bash
+    set -euo pipefail
+    echo "→ Calibrating the harness..."
+    psql -v ON_ERROR_STOP=1 -q -d {{BENCH_DB}} -f test/bench/harness_test.sql >/dev/null
+    echo "→ Running harness scenarios..."
+    psql -v ON_ERROR_STOP=1 -q -d {{BENCH_DB}} \
+        -f test/bench/harness.sql \
+        -f test/bench/scenarios_issue15.sql \
+        -f test/bench/scenarios_changeset.sql \
+        -c 'SELECT count(*) AS scenarios_run FROM bench.run_all();' \
+        -c 'SELECT * FROM bench.report;'
+
+# Run every test/benchmark_*.sql script against the fixtures
+bench-suite: bench-setup
+    #!/usr/bin/env bash
+    set -euo pipefail
+    for file in test/benchmark_*.sql; do
+        echo "→ $(basename "$file")"
+        psql -v ON_ERROR_STOP=1 -d {{BENCH_DB}} -f "$file"
+    done
+    echo "✅ Benchmark suite complete"
+
+# Check every benchmark script runs clean, twice (exit status only, no timing)
+bench-smoke:
+    @./test/benchmark_smoke.sh
 
 # Clean build artifacts
 clean:
