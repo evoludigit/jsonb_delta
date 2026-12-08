@@ -169,29 +169,22 @@ psql -d test_jsonb_delta -f test/sql/01_basic_operations.sql
 
 **Location**: `test/benchmark_*.sql`
 
-**Purpose**: Validate performance claims (2-3× speedup)
+**Location**: `test/bench/` (A/B harness and scenarios), `test/fixtures/` (shared data)
 
-**Example**:
-
-```sql
--- Benchmark: jsonb_array_update_where vs native SQL
-EXPLAIN ANALYZE
-SELECT jsonb_array_update_where(data, 'dns_servers', 'id', '42'::jsonb, '{"ip": "8.8.8.8"}'::jsonb)
-FROM test_table;
-
-EXPLAIN ANALYZE
-SELECT jsonb_set(data, '{dns_servers}', (
-    SELECT jsonb_agg(CASE WHEN elem->>'id' = '42' THEN elem || '{"ip": "8.8.8.8"}' ELSE elem END)
-    FROM jsonb_array_elements(data->'dns_servers') elem
-))
-FROM test_table;
-```
+**Purpose**: Measure jsonb_delta against the native SQL it replaces. The harness
+(`test/bench/harness.sql`) runs warm-up and measured trials, reports median and
+p95, and gives no ratio when the two arms produce different output.
 
 **Run**:
 
 ```bash
-just bench
+just bench          # harness scenarios
+just bench-suite    # every test/benchmark_*.sql
+just bench-smoke    # every script runs clean, twice (what CI checks)
 ```
+
+See [docs/PERFORMANCE.md](docs/PERFORMANCE.md#benchmark-reproduction) for setup
+and for which numbers are publishable.
 
 ### 4. Smoke Tests
 
@@ -221,7 +214,8 @@ just test
 # Individual test types
 just test-rust                # Rust unit tests only
 just test-sql                 # SQL integration tests only
-just bench                    # Performance benchmarks
+just bench                    # Harness A/B benchmarks
+just bench-smoke              # Benchmark scripts run clean (exit status only)
 
 # Development workflow
 just check                    # Fast: formatting + clippy (no tests)
@@ -269,11 +263,14 @@ for file in test/sql/*.sql; do
 done
 ```
 
-**Benchmarks**:
+**Benchmarks** (from the repository root):
 
 ```bash
 cargo pgrx install --release
-psql -d postgres -f test/benchmark_array_update_where.sql
+createdb jsonb_delta_bench
+psql -d jsonb_delta_bench -c "CREATE EXTENSION jsonb_delta;"
+psql -d jsonb_delta_bench -f test/fixtures/setup_benchmark_env.sql
+psql -d jsonb_delta_bench -f test/benchmark_array_update_where.sql
 ```
 
 ### CI-like Testing Locally
@@ -501,10 +498,10 @@ If tests occasionally fail:
 # Install extension in release mode
 cargo pgrx install --release
 
-# Run benchmarks
-psql -d postgres -f test/benchmark_array_update_where.sql
+# Harness scenarios: median/p95 per arm, outputs verified
+just bench
 
-# Extract timing from EXPLAIN ANALYZE
+# Ad-hoc: a single EXPLAIN ANALYZE is one sample, fine for a plan, not for a ratio
 psql -d postgres -c "
 EXPLAIN (ANALYZE, TIMING)
 SELECT jsonb_array_update_where(data, 'array', 'id', '42'::jsonb, '{\"new\": \"value\"}'::jsonb)

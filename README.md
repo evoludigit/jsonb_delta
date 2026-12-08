@@ -525,7 +525,7 @@ cargo install just
 just test
 
 # Run benchmarks
-just benchmark
+just bench          # see docs/PERFORMANCE.md for setup
 
 # Format code
 cargo fmt

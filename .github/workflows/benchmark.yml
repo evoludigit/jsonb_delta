@@ -1,4 +1,4 @@
-name: Benchmark
+name: Benchmark smoke
 
 on:
   push:
@@ -10,11 +10,13 @@ env:
   # cargo-pgrx must match the pgrx crate pinned in Cargo.toml.
   PGRX_VERSION: "0.20.1"
 
+# Exit-status gate over the whole benchmark suite: every test/benchmark_*.sql must
+# run clean, twice, against freshly loaded fixtures. It never reads timings --
+# shared CI runners cannot produce publishable numbers (see docs/PERFORMANCE.md).
 jobs:
   benchmark:
-    name: Performance Benchmarks
+    name: Benchmark suite smoke test
     runs-on: ubuntu-latest
-    if: github.event_name == 'push' || contains(github.event.pull_request.labels.*.name, 'benchmark')
 
     steps:
       - uses: actions/checkout@v4
@@ -72,43 +74,21 @@ jobs:
       - name: Install extension
         run: cargo pgrx install --pg-config=/usr/lib/postgresql/19/bin/pg_config --release --sudo
 
-      - name: Run benchmarks
+      - name: Grant the runner a superuser role
         run: |
-          # Get the port for PostgreSQL 19
           PG_PORT=$(sudo pg_lsclusters -h | grep "^19 main" | awk '{print $3}')
-          echo "Using PostgreSQL on port $PG_PORT"
+          echo "PGPORT=$PG_PORT" >> "$GITHUB_ENV"
+          sudo -u postgres psql -p "$PG_PORT" -v ON_ERROR_STOP=1 \
+            -c "CREATE ROLE \"$(whoami)\" LOGIN SUPERUSER;"
 
-          sudo -u postgres psql -p "$PG_PORT" -c "DROP DATABASE IF EXISTS test_jsonb_delta;" || true
-          sudo -u postgres psql -p "$PG_PORT" -c "CREATE DATABASE test_jsonb_delta;"
-          sudo -u postgres psql -p "$PG_PORT" -d test_jsonb_delta -c "CREATE EXTENSION jsonb_delta;"
+      - name: Smoke-test the benchmark suite
+        run: ./test/benchmark_smoke.sh
+        env:
+          TMPDIR: ${{ runner.temp }}
 
-          sudo -u postgres psql -p "$PG_PORT" -d test_jsonb_delta \
-            -f test/benchmark_pg_tview_helpers.sql \
-            > benchmark_results.txt 2>&1
-
-      - name: Parse benchmark results
-        run: |
-          # Extract timing from benchmark output (\timing on outputs "Time: X ms")
-          grep -E "Time: [0-9]" benchmark_results.txt > timings.txt || echo "No timing data found"
-
-          # Display results
-          if [ -s timings.txt ]; then
-            echo "=== Benchmark Timings ==="
-            cat timings.txt
-          else
-            echo "⚠️  No timing data extracted from benchmark run"
-          fi
-
-          # Compare with baseline (if exists)
-          if [ -f benchmark_baseline.txt ]; then
-            # Simple comparison (can be enhanced with statistical analysis)
-            echo "Comparing with baseline..."
-          fi
-
-      - name: Upload benchmark results
+      - name: Upload smoke logs
+        if: failure()
         uses: actions/upload-artifact@v4
         with:
-          name: benchmark-results
-          path: |
-            benchmark_results.txt
-            timings.txt
+          name: benchmark-smoke-logs
+          path: ${{ runner.temp }}/jsonb_delta_smoke/

@@ -4,7 +4,7 @@
 -- Both apply the SAME N array-element updates to the same document. The coalesced call pays
 -- the whole-document (de)serialization once; the chain pays it once per edit.
 --
--- Run:  psql -f test/benchmark_changeset.sql
+-- Run from the repository root:  psql -f test/benchmark_changeset.sql
 --
 -- This script reports a coalescing SPEEDUP RATIO; it is a tool, not a source of
 -- published numbers. Build the extension in RELEASE for any figure you intend to
@@ -13,7 +13,7 @@
 -- The ratio grows with N (edits coalesced) because the coalesced arm pays the
 -- whole-document (de)serialization once while the chain pays it once per edit.
 
-CREATE EXTENSION IF NOT EXISTS jsonb_delta;
+\i test/fixtures/preamble.sql
 
 -- Server-side best-of-N stopwatch (ms).
 CREATE OR REPLACE FUNCTION pg_temp.bench(q text, trials int DEFAULT 6) RETURNS double precision AS $$

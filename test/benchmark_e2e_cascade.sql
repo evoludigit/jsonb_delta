@@ -1,7 +1,17 @@
 -- End-to-end benchmark: Complete CQRS cascade with custom operations
 -- Compare: Native SQL vs Custom Rust cascade
 
-\timing on
+\i test/fixtures/preamble.sql
+
+-- Fixtures come from test/fixtures/setup_benchmark_env.sql
+DO $$
+BEGIN
+    IF NOT EXISTS (SELECT 1 FROM pg_tables WHERE tablename = 'test_v_dns_server')
+       OR NOT EXISTS (SELECT 1 FROM pg_tables WHERE tablename = 'test_tv_network_configuration')
+       OR NOT EXISTS (SELECT 1 FROM pg_tables WHERE tablename = 'test_tv_allocation') THEN
+        RAISE EXCEPTION 'Benchmark fixtures not found. Run: psql -f test/fixtures/setup_benchmark_env.sql (or: just bench-setup)';
+    END IF;
+END $$;
 
 \echo '========================================'
 \echo 'END-TO-END CASCADE BENCHMARK'
