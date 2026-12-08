@@ -1,21 +1,18 @@
 -- Benchmark: Deep JSONB tree updates (non-array composition)
 -- Compare jsonb_merge_at_path vs native jsonb_set for nested object updates
 
-\timing on
-\set ON_ERROR_STOP on
-
-CREATE EXTENSION IF NOT EXISTS jsonb_delta;
+\i test/fixtures/preamble.sql
 
 \echo '========================================'
 \echo 'BENCHMARK: Deep JSONB Tree Composition'
 \echo '========================================'
 \echo ''
 
--- Ensure test data exists
+-- Fixtures come from test/fixtures/setup_benchmark_env.sql
 DO $$
 BEGIN
     IF NOT EXISTS (SELECT 1 FROM pg_tables WHERE tablename = 'v_tree_user_profile') THEN
-        RAISE EXCEPTION 'Tree composition test data not found. Run generate_tree_composition_data.sql first.';
+        RAISE EXCEPTION 'Benchmark fixtures not found. Run: psql -f test/fixtures/setup_benchmark_env.sql (or: just bench-setup)';
     END IF;
 END $$;
 

@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
-# Smoke test: every benchmark script must run to completion against a clean database.
+# Smoke test: every benchmark script must run to completion against a clean database,
+# twice in a row.
 #
 # This asserts exit status only, never timing — it exists so the benchmark suite
 # cannot silently rot again (it was unrunnable from the extension rename until the
@@ -55,11 +56,30 @@ failed=0
 passed=0
 declare -a FAILURES=()
 
+# Each script runs twice against the same database: the second pass proves it is
+# re-runnable (it drops what it creates up front instead of assuming a fresh database).
+#
+# A bare "ERROR:" line in a log fails the script even when psql exited 0. psql
+# prefixes errors from the script itself with "psql:<file>:<line>:", so a bare one
+# comes from a subprocess (a backtick shell-out) whose failure psql cannot see.
 for script in test/benchmark_*.sql; do
     name="$(basename "$script")"
     log="$LOG_DIR/${name}.log"
     printf '  %-42s ' "$name"
-    if "${PSQL_BASE[@]}" -d "$DB" -f "$script" >"$log" 2>&1; then
+    ok=1
+    for pass in 1 2; do
+        if ! "${PSQL_BASE[@]}" -d "$DB" -f "$script" >"$log" 2>&1; then
+            echo "    (pass $pass)" >>"$log"
+            ok=0
+            break
+        fi
+        if grep -q '^ERROR:' "$log"; then
+            echo "    (pass $pass: bare ERROR from a subprocess)" >>"$log"
+            ok=0
+            break
+        fi
+    done
+    if [ "$ok" -eq 1 ]; then
         echo "✓"
         passed=$((passed + 1))
     else
@@ -77,7 +97,7 @@ if [ "$failed" -gt 0 ]; then
     echo "Failures:"
     for name in "${FAILURES[@]}"; do
         echo "  --- $name ---"
-        grep -E '^(psql:|ERROR|FATAL)' "$LOG_DIR/${name}.log" | head -5 | sed 's/^/      /'
+        grep -E '^(psql:.*(ERROR|FATAL)|ERROR|FATAL|    \(pass)' "$LOG_DIR/${name}.log" | head -5 | sed 's/^/      /'
     done
     echo
     echo "  Full logs in $LOG_DIR"

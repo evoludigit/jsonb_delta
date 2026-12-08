@@ -1,21 +1,18 @@
 -- Benchmark: jsonb_array_update_where vs native SQL equivalent
 -- Goal: Demonstrate >3x improvement on 50-element arrays
 
-\timing on
-\set ON_ERROR_STOP on
-
-CREATE EXTENSION IF NOT EXISTS jsonb_delta;
+\i test/fixtures/preamble.sql
 
 \echo '========================================'
 \echo 'BENCHMARK: jsonb_array_update_where'
 \echo '========================================'
 \echo ''
 
--- Ensure test data exists
+-- Fixtures come from test/fixtures/setup_benchmark_env.sql
 DO $$
 BEGIN
     IF NOT EXISTS (SELECT 1 FROM pg_tables WHERE tablename = 'test_tv_network_configuration') THEN
-        RAISE EXCEPTION 'Test data not found. Run generate_cqrs_data.sql first.';
+        RAISE EXCEPTION 'Benchmark fixtures not found. Run: psql -f test/fixtures/setup_benchmark_env.sql (or: just bench-setup)';
     END IF;
 END $$;
 

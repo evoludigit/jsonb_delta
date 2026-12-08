@@ -8,17 +8,15 @@
 --   - Extension provides better type safety (errors on non-objects)
 --   - Extension has clearer error messages
 --
--- Run with: psql -d your_db -f test/benchmark_comparison.sql
+-- Run from the repository root: psql -d your_db -f test/benchmark_comparison.sql
 
-CREATE EXTENSION IF NOT EXISTS jsonb_delta;
+\i test/fixtures/preamble.sql
 
 \echo '========================================='
 \echo 'Performance Comparison Benchmark'
 \echo 'jsonb_merge_shallow vs. native || operator'
 \echo '========================================='
 \echo ''
-
-\timing on
 
 -- ============================================================================
 -- Benchmark 1: Small objects (10 keys each, 10,000 merges)
