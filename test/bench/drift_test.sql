@@ -23,14 +23,14 @@ CREATE SCHEMA drift_test;
 -- Synthetic runs
 --
 -- add_run records one scenario of one run. Each arm gets n trials around its
--- median, spread by trial_noise; the arms use different phases, so their noise
+-- median, spread by trial_noise; the arms use different shifts, so their noise
 -- does not cancel in the ratio.
 -- ---------------------------------------------------------------------------
-CREATE FUNCTION drift_test.trials(median float8, noise float8, phase float8, n int)
+CREATE FUNCTION drift_test.trials(median float8, noise float8, shift float8, n int)
 RETURNS float8[]
 LANGUAGE sql IMMUTABLE
 AS $$
-    SELECT array_agg(median * (1 + noise * sin(phase + j * 2.39996)) ORDER BY j)
+    SELECT array_agg(median * (1 + noise * sin(shift + j * 2.39996)) ORDER BY j)
       FROM generate_series(1, n) AS j;
 $$;
 
@@ -68,10 +68,10 @@ END;
 $$;
 
 -- A run-to-run wobble of +-amp around 1, different for every day.
-CREATE FUNCTION drift_test.wobble(day int, amp float8, phase float8 DEFAULT 0)
+CREATE FUNCTION drift_test.wobble(day int, amp float8, shift float8 DEFAULT 0)
 RETURNS float8
 LANGUAGE sql IMMUTABLE
-AS $$ SELECT 1 + amp * sin(day * 1.7 + phase) $$;
+AS $$ SELECT 1 + amp * sin(day * 1.7 + shift) $$;
 
 -- The run under test is day 21 on profile P1 unless a case says otherwise.
 CREATE FUNCTION drift_test.today() RETURNS timestamptz
