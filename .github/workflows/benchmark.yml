@@ -21,6 +21,13 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
+      # The tooling that records and compares benchmark runs; needs no database,
+      # so it runs first and fails fast.
+      - name: Lint and test the benchmark tooling
+        run: |
+          shellcheck scripts/bench_*.sh scripts/provision_bench_vps.sh test/bench/*.sh
+          for t in test/bench/*_test.sh; do "$t"; done
+
       - name: Install Rust toolchain
         uses: dtolnay/rust-toolchain@stable
         with:

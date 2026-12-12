@@ -44,6 +44,7 @@ BENCH_LOCATION="${BENCH_LOCATION:-nbg1}"
 BENCH_IMAGE="${BENCH_IMAGE:-ubuntu-24.04}"
 BENCH_PG_MAJOR="${BENCH_PG_MAJOR:-17}"
 BENCH_PGRX_VERSION="${BENCH_PGRX_VERSION:-0.20.1}"
+BENCH_PG_CONFIG="${BENCH_PG_CONFIG:-/usr/lib/postgresql/$BENCH_PG_MAJOR/bin/pg_config}"
 BENCH_LABEL="purpose=jsonb-delta-bench"
 BENCH_SSH_KEY="${BENCH_SSH_KEY:-}"          # name of the key registered in hcloud
 BENCH_SSH_IDENTITY="${BENCH_SSH_IDENTITY:-}" # local private key matching it
@@ -56,6 +57,7 @@ SSH_OPTS=(-o StrictHostKeyChecking=accept-new -o ConnectTimeout=10)
 
 DRY_RUN=0
 RESULTS_DIR="${RESULTS_DIR:-benchmarks}"
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 
 # ---------------------------------------------------------------------------
 # Plumbing
@@ -208,7 +210,9 @@ EOF
 # profile — print the machine profile the results must be keyed to
 #
 # Numbers without a named machine profile cannot be checked by anyone else, so
-# this is part of the deliverable, not diagnostics.
+# this is part of the deliverable, not diagnostics. The hardware, OS and
+# PostgreSQL fields come from bench_profile.sh, run on the host itself, so a
+# published run and a daily in-house run describe their machines the same way.
 # ---------------------------------------------------------------------------
 cmd_profile() {
     require_hcloud
@@ -223,12 +227,14 @@ cmd_profile() {
         echo "location:      $BENCH_LOCATION"
         echo "image:         $BENCH_IMAGE"
         echo "commit:        $(git rev-parse --short HEAD 2>/dev/null || echo unknown)"
-        [[ $DRY_RUN -eq 0 ]] && {
-            echo "cpu:           $(ssh "${SSH_OPTS[@]}" "root@$ip" "lscpu | sed -n 's/^Model name: *//p'" 2>/dev/null || echo unknown)"
-            echo "vcpu/ram:      $(ssh "${SSH_OPTS[@]}" "root@$ip" "nproc" 2>/dev/null || echo '?') vCPU / $(ssh "${SSH_OPTS[@]}" "root@$ip" "free -g | awk '/^Mem:/{print \$2}'" 2>/dev/null || echo '?') GB"
-            echo "postgresql:    $(ssh "${SSH_OPTS[@]}" "root@$ip" "psql --version" 2>/dev/null || echo unknown)"
-        }
+        if [[ $DRY_RUN -eq 0 ]]; then
+            ssh "${SSH_OPTS[@]}" "root@$ip" bash -s -- --pg-config "$BENCH_PG_CONFIG" \
+                < "$SCRIPT_DIR/bench_profile.sh"
+        fi
     } | tee "$RESULTS_DIR/machine-profile.txt"
+    # A profile missing its id is not a profile: fail rather than publish it.
+    [[ $DRY_RUN -eq 1 ]] || grep -q '^profile_id: ' "$RESULTS_DIR/machine-profile.txt" \
+        || die "could not capture the machine profile on $ip"
 }
 
 # ---------------------------------------------------------------------------

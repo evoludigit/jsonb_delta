@@ -121,6 +121,13 @@ bench-suite: bench-setup
     done
     echo "✅ Benchmark suite complete"
 
+# Lint and test the benchmark tooling itself (no database, no timing)
+bench-test:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    shellcheck scripts/bench_*.sh scripts/provision_bench_vps.sh test/bench/*.sh
+    for t in test/bench/*_test.sh; do "$t"; done
+
 # Check every benchmark script runs clean, twice (exit status only, no timing)
 bench-smoke:
     @./test/benchmark_smoke.sh
