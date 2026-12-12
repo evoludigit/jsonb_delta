@@ -113,6 +113,10 @@ while [[ $# -gt 0 ]]; do
 done
 [[ -n "$history" ]] || quit $EXIT_SETUP "--history is required"$'\n'"$usage"
 [[ -n "$pg_config" && -x "$pg_config" ]] || quit $EXIT_SETUP "--pg-config must name an executable pg_config"
+# Both paths end up inside single-quoted strings (postgresql.conf, \copy).
+for path in "$history" "$work"; do
+    [[ "$path" != *"'"* ]] || quit $EXIT_SETUP "paths must not contain a single quote: $path"
+done
 
 src="$work/src"
 pgdata="$work/pgdata"
@@ -335,6 +339,8 @@ fi
 # Record
 # ---------------------------------------------------------------------------
 columns="$(head -n1 "$work/run.csv")"
+# The header comes from the commit under test and is spliced into SQL below.
+[[ "$columns" =~ ^[a-z0-9_]+(,[a-z0-9_]+)*$ ]] || quit $EXIT_SETUP "unexpected CSV header from bench_run.sh: $columns"
 keys="run_date,run_at,commit,profile_id,pg_version"
 mkdir -p "$history/profiles" "$history/runs"
 [[ -f "$history_csv" ]] || printf '%s,%s\n' "$keys" "$columns" > "$history_csv"

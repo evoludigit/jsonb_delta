@@ -243,6 +243,9 @@ check "the refusal names shared_preload_libraries" grep -q 'shared_preload_libra
 # --- argument errors ----------------------------------------------------------------
 "$DAILY" --bogus >/dev/null 2>&1
 check "an unknown argument exits 4" test "$?" = 4
+"$DAILY" --history "$WORK/it's" --work "$WORK/w" --pg-config "$BENCH_PG_CONFIG" --no-fetch >/dev/null 2>&1
+check "a history path with a quote exits 4" test "$?" = 4
+check "and creates nothing" test ! -e "$WORK/it's"
 daily "$WORK/badrev" "$WORK/fast" --commit no-such-revision-anywhere
 check "a commit that does not resolve exits 4" test "$(status_of "$WORK/badrev")" = 4
 
