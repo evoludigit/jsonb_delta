@@ -128,6 +128,10 @@ bench-test:
     shellcheck scripts/bench_*.sh scripts/provision_bench_vps.sh test/bench/*.sh
     for t in test/bench/*_test.sh; do "$t"; done
 
+# Test the daily drift comparison on synthetic histories (any database; no extension)
+bench-drift-test:
+    psql -v ON_ERROR_STOP=1 -q -d postgres -f test/bench/drift_test.sql
+
 # Check every benchmark script runs clean, twice (exit status only, no timing)
 bench-smoke:
     @./test/benchmark_smoke.sh

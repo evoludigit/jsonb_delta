@@ -88,6 +88,9 @@ jobs:
           sudo -u postgres psql -p "$PG_PORT" -v ON_ERROR_STOP=1 \
             -c "CREATE ROLE \"$(whoami)\" LOGIN SUPERUSER;"
 
+      - name: Test the daily drift comparison
+        run: psql -v ON_ERROR_STOP=1 -q -d postgres -f test/bench/drift_test.sql
+
       - name: Smoke-test the benchmark suite
         run: ./test/benchmark_smoke.sh
         env:
