@@ -20,6 +20,9 @@ jobs:
 
     steps:
       - uses: actions/checkout@v4
+        with:
+          # test/bench/daily_test.sh measures a few earlier commits by name.
+          fetch-depth: 0
 
       # The tooling that records and compares benchmark runs; needs no database,
       # so it runs first and fails fast.
@@ -93,6 +96,7 @@ jobs:
         run: |
           psql -X -v ON_ERROR_STOP=1 -q -d postgres -f test/bench/drift_test.sql
           ./test/bench/run_test.sh
+          BENCH_PG_CONFIG=/usr/lib/postgresql/19/bin/pg_config ./test/bench/daily_test.sh
 
       - name: Smoke-test the benchmark suite
         run: ./test/benchmark_smoke.sh
