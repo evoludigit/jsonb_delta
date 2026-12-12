@@ -8,6 +8,7 @@
 # this box, never with the published figures (see docs/PERFORMANCE.md).
 #
 #   scripts/bench_daily.sh --history DIR --pg-config PATH [--commit REV]
+#                          [--push] [--notify CMD]
 #
 # One run:
 #   1. take a lock, resolve --commit (default origin/main, after a fetch)
@@ -23,6 +24,13 @@
 #   7. append the results to DIR/history.csv, keyed by date, commit, profile id
 #      and PostgreSQL version; compare with test/bench/drift.sql; write
 #      DIR/runs/<date>-<commit>-<profile>.txt; commit DIR if it is a git checkout
+#   8. with --push, push DIR's branch to its origin (a push left behind by a
+#      failure is retried by the next invocation)
+#
+# With --notify CMD, every run that measured something (or failed trying) ends
+# with `CMD <exit status> <one-line summary>`. Refusals (exit 2) and runs already
+# recorded notify nobody: paired with a heartbeat monitor, a night on which the
+# box never got quiet shows up as a missing heartbeat, not as eight alerts.
 #
 # Exit status:
 #   0  recorded, no regression (or the baseline is still building), or already
@@ -32,7 +40,8 @@
 #      run holds the lock; nothing recorded
 #   3  the harness self-test failed (nothing recorded), or some scenario's arms
 #      disagreed (recorded, never used as a baseline)
-#   4  setup error: arguments, commit, build, cluster
+#   4  setup error: arguments, commit, build, cluster; or recorded, but the
+#      push failed
 #
 # Settings (environment):
 #   BENCH_MAX_LOAD        highest 1-minute load average to start at (0.5)
@@ -66,37 +75,84 @@ EXIT_UNVERIFIED=3
 EXIT_SETUP=4
 
 log()  { printf '%s → %s\n' "$(date -u +%H:%M:%S)" "$*" >&2; }
-quit() { local code="$1"; shift; printf 'bench_daily: %s\n' "$*" >&2; exit "$code"; }
+# outcome is the one-line summary handed to the notifier.
+outcome=""
+quit() {
+    local code="$1"; shift
+    outcome="$(head -n1 <<<"$*")"
+    printf 'bench_daily: %s\n' "$*" >&2
+    exit "$code"
+}
 bullets() { sed 's/^/  - /'; }
 
-usage="usage: $0 --history DIR --pg-config PATH [--commit REV] [--work DIR] [--no-fetch]"
+usage="usage: $0 --history DIR --pg-config PATH [--commit REV] [--work DIR] [--no-fetch] [--push] [--notify CMD]"
 
 history=""
 pg_config="${BENCH_PG_CONFIG:-}"
 commit="origin/main"
 work="${XDG_CACHE_HOME:-$HOME/.cache}/jsonb_delta-bench"
 fetch=1
+push=0
+notify_cmd=""
 while [[ $# -gt 0 ]]; do
     case "$1" in
-        --history|--pg-config|--commit|--work)
+        --history|--pg-config|--commit|--work|--notify)
             [[ $# -ge 2 ]] || quit $EXIT_SETUP "$1 needs a value"
             case "$1" in
                 --history)   history="$(realpath -m -- "$2")" ;;
                 --pg-config) pg_config="$2" ;;
                 --commit)    commit="$2" ;;
                 --work)      work="$(realpath -m -- "$2")" ;;
+                --notify)    notify_cmd="$2" ;;
             esac
             shift 2 ;;
         --no-fetch) fetch=0; shift ;;
+        --push)     push=1; shift ;;
         *) quit $EXIT_SETUP "unknown argument: $1"$'\n'"$usage" ;;
     esac
 done
 [[ -n "$history" ]] || quit $EXIT_SETUP "--history is required"$'\n'"$usage"
 [[ -n "$pg_config" && -x "$pg_config" ]] || quit $EXIT_SETUP "--pg-config must name an executable pg_config"
 
+src="$work/src"
+pgdata="$work/pgdata"
+sampler=""
+sha=""
+notify=1
+
+cleanup() {
+    if [[ -n "$sampler" ]]; then kill "$sampler" 2>/dev/null || true; fi
+    if [[ -f "$pgdata/postmaster.pid" ]]; then
+        "$("$pg_config" --bindir)/pg_ctl" -D "$pgdata" -m fast -w stop >/dev/null 2>&1 || true
+    fi
+    rm -rf "$pgdata"
+    if [[ -z "${BENCH_SKIP_BUILD:-}" && -d "$src" ]]; then
+        git -C "$REPO_ROOT" worktree remove --force "$src" >/dev/null 2>&1 || true
+    fi
+}
+
+on_exit() {
+    local status=$?
+    cleanup
+    if [[ -n "$notify_cmd" && $notify -eq 1 && $status -ne $EXIT_REFUSED ]]; then
+        "$notify_cmd" "$status" "${sha:+${sha:0:12}: }${outcome:-exit $status}" \
+            || printf 'bench_daily: the notifier %s failed\n' "$notify_cmd" >&2
+    fi
+}
+
 mkdir -p "$work" "$history"
 exec 9>"$work/lock"
 flock -n 9 || quit $EXIT_REFUSED "another run holds $work/lock"
+trap on_exit EXIT
+
+is_git_checkout() { git -C "$history" rev-parse --is-inside-work-tree >/dev/null 2>&1; }
+
+# Push the history branch; prints nothing and succeeds when there is nothing to do.
+push_history() {
+    [[ $push -eq 1 ]] || return 0
+    is_git_checkout || { log "--push: $history is not a git checkout"; return 1; }
+    git -C "$history" push -q origin HEAD
+}
 
 # ---------------------------------------------------------------------------
 # Is the box quiet? Prints the reasons it is not, nothing if it is.
@@ -175,6 +231,8 @@ history_csv="$history/history.csv"
 if [[ -f "$history_csv" ]] && awk -F, -v d="$today" -v c="$sha" -v p="$profile_id" \
         '$1 == d && $3 == c && $4 == p { found = 1 } END { exit !found }' "$history_csv"; then
     log "today's run of ${sha:0:12} on profile $profile_id is already recorded"
+    notify=0
+    push_history || quit $EXIT_SETUP "pushing $history failed"
     exit 0
 fi
 
@@ -184,22 +242,6 @@ wait_until_quiet 0
 # ---------------------------------------------------------------------------
 # Build
 # ---------------------------------------------------------------------------
-src="$work/src"
-pgdata="$work/pgdata"
-sampler=""
-
-cleanup() {
-    [[ -n "$sampler" ]] && kill "$sampler" 2>/dev/null
-    if [[ -f "$pgdata/postmaster.pid" ]]; then
-        "$("$pg_config" --bindir)/pg_ctl" -D "$pgdata" -m fast -w stop >/dev/null 2>&1 || true
-    fi
-    rm -rf "$pgdata"
-    if [[ -z "${BENCH_SKIP_BUILD:-}" && -d "$src" ]]; then
-        git -C "$REPO_ROOT" worktree remove --force "$src" >/dev/null 2>&1 || true
-    fi
-}
-trap cleanup EXIT
-
 if [[ -n "${BENCH_SKIP_BUILD:-}" ]]; then
     src="$REPO_ROOT"
     log "BENCH_SKIP_BUILD: measuring the installed extension with this checkout's scripts"
@@ -296,6 +338,21 @@ columns="$(head -n1 "$work/run.csv")"
 keys="run_date,run_at,commit,profile_id,pg_version"
 mkdir -p "$history/profiles" "$history/runs"
 [[ -f "$history_csv" ]] || printf '%s,%s\n' "$keys" "$columns" > "$history_csv"
+[[ -f "$history/README.md" ]] || cat > "$history/README.md" <<'EOF'
+# jsonb_delta daily benchmark history
+
+Written by `scripts/bench_daily.sh` on the in-house benchmark box, one run per
+night. These numbers are **internal**: they exist to catch regressions by
+comparing a run with earlier runs on the same machine profile. They are never
+compared with, or published alongside, the figures in `benchmarks/` on `main`,
+which come from a machine anyone can rent (see `docs/PERFORMANCE.md`).
+
+- `history.csv`: one row per scenario per run, keyed by run date, run time,
+  commit, machine profile id and PostgreSQL version, with the harness's
+  medians, p95s and raw per-trial timings.
+- `profiles/<id>.txt`: the machine each profile id stands for.
+- `runs/<date>-<commit>-<profile>.txt`: each run's verdicts and report.
+EOF
 [[ "$(head -n1 "$history_csv")" == "$keys,$columns" ]] \
     || quit $EXIT_SETUP "$history_csv has different columns from this run; not appending"
 
@@ -360,18 +417,26 @@ summary="$counts"
 [[ -z "$regressed" ]]  || summary+="; REGRESSION: $regressed"
 [[ -z "$unverified" ]] || summary+="; UNVERIFIED: $unverified"
 
-if git -C "$history" rev-parse --is-inside-work-tree >/dev/null 2>&1; then
-    git -C "$history" add history.csv profiles runs
+if is_git_checkout; then
+    git -C "$history" add README.md history.csv profiles runs
     git -C "$history" commit -q -m "bench: $today ${sha:0:12} on $profile_id: $summary" \
         || quit $EXIT_SETUP "could not commit to $history"
 fi
 
 log "recorded in $report"
 echo "$comparison"
+
+push_note=""
+push_history || push_note=" (and pushing $history failed)"
+
 if [[ -n "$unverified" ]]; then
-    quit $EXIT_UNVERIFIED "UNVERIFIED: the arms disagree in: $unverified"
+    quit $EXIT_UNVERIFIED "UNVERIFIED: the arms disagree in: $unverified$push_note"
 fi
 if [[ -n "$regressed" ]]; then
-    quit $EXIT_REGRESSION "regression beyond the noise in: $regressed"
+    quit $EXIT_REGRESSION "regression beyond the noise in: $regressed$push_note"
 fi
+if [[ -n "$push_note" ]]; then
+    quit $EXIT_SETUP "recorded locally, but pushing $history failed; the next run retries"
+fi
+outcome="$summary"
 log "$summary"

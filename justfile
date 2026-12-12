@@ -116,9 +116,10 @@ bench-suite: bench-setup
 
 # Lint and test the benchmark tooling that needs no database
 bench-test:
-    shellcheck scripts/bench_*.sh scripts/provision_bench_vps.sh test/bench/*.sh
+    shellcheck scripts/bench_*.sh scripts/provision_bench_vps.sh scripts/systemd/*.sh test/bench/*.sh
     ./test/bench/profile_test.sh
     ./test/bench/provision_profile_test.sh
+    ./test/bench/notify_test.sh
 
 # Test the benchmark tooling against PostgreSQL (needs jsonb_delta installed)
 bench-db-test:

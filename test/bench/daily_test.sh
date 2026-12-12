@@ -74,10 +74,24 @@ scenario "$WORK/slow" 0.008
 scenario "$WORK/disagree" 0.002 2
 scenario "$WORK/long" 0.010 1 200   # about 2.5 s of trials
 
+# The history is a checkout of an orphan branch, pushed to a bare "origin".
+ORIGIN="$WORK/origin.git"
 HISTORY="$WORK/history"
+git init -q --bare "$ORIGIN"
 git init -q "$HISTORY"
+git -C "$HISTORY" checkout -q --orphan bench-history
 git -C "$HISTORY" config user.email bench@example.invalid
 git -C "$HISTORY" config user.name bench
+git -C "$HISTORY" remote add origin "$ORIGIN"
+pushed() { git -C "$ORIGIN" rev-list --count bench-history 2>/dev/null || echo 0; }
+
+# The notifier records its arguments: exit status, then a one-line summary.
+NOTIFIED="$WORK/notified"
+printf '#!/bin/sh\necho "$@" >> "%s"\n' "$NOTIFIED" > "$WORK/notify"
+chmod +x "$WORK/notify"
+: > "$NOTIFIED"
+notifications() { wc -l < "$NOTIFIED"; }
+last_notification() { tail -n1 "$NOTIFIED"; }
 
 # daily OUT [SCENARIO_DIR] [ARGS...]: run the driver with the test doubles.
 daily() {
@@ -85,7 +99,7 @@ daily() {
     BENCH_SKIP_BUILD=1 BENCH_SYSROOT="$SYSROOT" BENCH_BUSY_PROM="$PROM" BENCH_BUSY_PATTERN="${busy_pattern:-}" \
     BENCH_SCENARIOS="$scenarios/scenarios_*.sql" BENCH_SAMPLE_SECONDS=0.2 \
         "$DAILY" --history "$HISTORY" --work "$WORK/w" --pg-config "$BENCH_PG_CONFIG" \
-                 --no-fetch "$@" >"$out.log" 2>&1
+                 --no-fetch --push --notify "$WORK/notify" "$@" >"$out.log" 2>&1
     echo $? > "$out.status"
 }
 status_of() { cat "$1.status"; }
@@ -115,6 +129,10 @@ check "the report says the baseline is still building" \
     bash -c "grep -q 'baseline' '$HISTORY'/runs/*-${C1:0:12}-*.txt"
 check "the run is committed to the history repository" \
     test "$(git -C "$HISTORY" rev-list --count HEAD 2>/dev/null)" = 1
+check "the history explains that its numbers are internal" \
+    grep -qi 'internal' "$HISTORY/README.md"
+check "the run is pushed to the history branch" test "$(pushed)" = 1
+check "the notifier hears exit 0" bash -c "[[ '$(last_notification)' == 0\ * ]]"
 # [p] keeps pgrep from matching its own command line.
 no_cluster() { ! pgrep -f -- "-D $WORK/w/[p]gdata" >/dev/null; }
 check "the throwaway cluster is gone" no_cluster
@@ -124,6 +142,7 @@ daily "$WORK/again" "$WORK/fast" --commit "$C1"
 check "a second run for the same day, commit and profile exits 0" test "$(status_of "$WORK/again")" = 0
 check "it records nothing new" test "$(rows)" = 1
 check "it says the run is already recorded" grep -qi 'already recorded' "$WORK/again.log"
+check "an already-recorded run notifies nobody" test "$(notifications)" = 1
 
 # --- five earlier nights, then a regression ------------------------------------
 # Copy the first run back in time so the next run has a baseline of six.
@@ -139,6 +158,8 @@ check "a run whose jsonb_delta arm slowed down exits 1" test "$(status_of "$WORK
 show_log_on_fail "$WORK/slow" 1
 check "it names the regressed scenario" grep -q 'regression.*stub_sleep\|stub_sleep.*regression' "$WORK/slow.log"
 check "the regression is still recorded" test "$(rows)" = 7
+check "the notifier hears exit 1 and the scenario" \
+    bash -c "[[ '$(last_notification)' == 1\ *stub_sleep* ]]"
 
 # --- arms that disagree -----------------------------------------------------------
 daily "$WORK/bad" "$WORK/disagree" --commit "$C3"
@@ -146,6 +167,8 @@ check "a run with disagreeing arms exits 3" test "$(status_of "$WORK/bad")" = 3
 show_log_on_fail "$WORK/bad" 3
 check "it says UNVERIFIED" grep -q 'UNVERIFIED' "$WORK/bad.log"
 check "the unverified run is recorded (and kept out of baselines)" test "$(rows)" = 8
+check "the notifier hears exit 3" bash -c "[[ '$(last_notification)' == 3\ * ]]"
+notified_before_refusals="$(notifications)"
 
 # --- the box is not quiet: refuse, record nothing --------------------------------
 rows_before="$(rows)"
@@ -185,6 +208,22 @@ check "it says the results were discarded" grep -qi 'discard' "$WORK/midrun.log"
 runners_idle
 
 check "no refused or discarded run was recorded" test "$(rows)" = "$rows_before"
+check "refusals notify nobody (a night with no run shows as a missing heartbeat)" \
+    test "$(notifications)" = "$notified_before_refusals"
+
+# --- the push fails: recorded locally, exit 4, retried next time ------------------
+git -C "$HISTORY" remote set-url origin "$WORK/no-such-origin.git"
+daily "$WORK/nopush" "$WORK/fast" --commit HEAD~3
+check "a run whose push fails exits 4" test "$(status_of "$WORK/nopush")" = 4
+show_log_on_fail "$WORK/nopush" 4
+check "it says the push failed" grep -qi 'push' "$WORK/nopush.log"
+check "the run is still recorded locally" test "$(rows)" = "$((rows_before + 1))"
+check "the notifier hears exit 4" bash -c "[[ '$(last_notification)' == 4\ * ]]"
+git -C "$HISTORY" remote set-url origin "$ORIGIN"
+pushed_before="$(pushed)"
+daily "$WORK/retry" "$WORK/fast" --commit HEAD~3
+check "the next invocation pushes what was left behind" \
+    test "$(pushed)" = "$((pushed_before + 1))"
 
 # --- another run holds the lock ---------------------------------------------------
 mkdir -p "$WORK/w"
@@ -197,7 +236,7 @@ check "the refusal names the lock" grep -q "holds .*lock" "$WORK/locked.log"
 
 # --- the cluster must be pg_tviews-free: nothing preloaded at all -----------------
 BENCH_POSTGRESQL_CONF_EXTRA="shared_preload_libraries = 'plpgsql'" \
-    daily "$WORK/preload" "$WORK/fast" --commit HEAD~3
+    daily "$WORK/preload" "$WORK/fast" --commit HEAD~4
 check "a cluster with a preloaded library is refused with exit 4" test "$(status_of "$WORK/preload")" = 4
 check "the refusal names shared_preload_libraries" grep -q 'shared_preload_libraries' "$WORK/preload.log"
 

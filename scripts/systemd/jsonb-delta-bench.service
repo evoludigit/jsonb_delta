@@ -1,0 +1,36 @@
+# The daily in-house benchmark run (scripts/bench_daily.sh), as a systemd user
+# service started by jsonb-delta-bench.timer. See docs/PERFORMANCE.md.
+#
+# Install (as the user that owns the clones):
+#   install -Dm644 scripts/systemd/jsonb-delta-bench.{service,timer} -t ~/.config/systemd/user/
+#   install -Dm600 scripts/systemd/jsonb-delta-bench.env.example ~/.config/jsonb-delta-bench/env
+#   $EDITOR ~/.config/jsonb-delta-bench/env
+#   loginctl enable-linger "$USER"      # user timers run without a login session
+#   systemctl --user daemon-reload
+#   systemctl --user enable --now jsonb-delta-bench.timer
+
+[Unit]
+Description=jsonb_delta daily benchmark (internal regression tracking)
+Documentation=https://github.com/evoludigit/jsonb_delta/blob/main/docs/PERFORMANCE.md
+Wants=network-online.target
+After=network-online.target
+
+[Service]
+Type=oneshot
+EnvironmentFile=%h/.config/jsonb-delta-bench/env
+Environment=PATH=%h/.cargo/bin:/usr/local/bin:/usr/bin:/bin
+
+# Keep the driver itself on the latest main; if the pull fails, yesterday's runs.
+ExecStartPre=-/usr/bin/git -C ${BENCH_REPO} pull -q --ff-only
+
+ExecStart=/usr/bin/env ${BENCH_REPO}/scripts/bench_daily.sh \
+    --history ${BENCH_HISTORY} --pg-config ${BENCH_PG_CONFIG} \
+    --push --notify ${BENCH_NOTIFY}
+
+# Exit 2: the box was not quiet. Not a failure: the next slot retries, and a
+# night with no run at all shows up as a missing heartbeat.
+SuccessExitStatus=2
+
+# A release build plus the scenarios take minutes; settling the load can take
+# up to BENCH_SETTLE_SECONDS more.
+TimeoutStartSec=2h
