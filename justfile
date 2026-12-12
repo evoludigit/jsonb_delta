@@ -98,18 +98,11 @@ bench-setup:
     psql -v ON_ERROR_STOP=1 -q -d {{BENCH_DB}} -f test/fixtures/setup_benchmark_env.sql
 
 # Harness A/B scenarios: self-test, then median/p95 per scenario with verified outputs
-bench: bench-setup
+bench:
     #!/usr/bin/env bash
     set -euo pipefail
-    echo "→ Calibrating the harness..."
-    psql -v ON_ERROR_STOP=1 -q -d {{BENCH_DB}} -f test/bench/harness_test.sql >/dev/null
-    echo "→ Running harness scenarios..."
-    psql -v ON_ERROR_STOP=1 -q -d {{BENCH_DB}} \
-        -f test/bench/harness.sql \
-        -f test/bench/scenarios_issue15.sql \
-        -f test/bench/scenarios_changeset.sql \
-        -c 'SELECT count(*) AS scenarios_run FROM bench.run_all();' \
-        -c 'SELECT * FROM bench.report;'
+    createdb {{BENCH_DB}} 2>/dev/null || true
+    ./scripts/bench_run.sh --db {{BENCH_DB}}
 
 # Run every test/benchmark_*.sql script against the fixtures
 bench-suite: bench-setup
@@ -121,16 +114,16 @@ bench-suite: bench-setup
     done
     echo "✅ Benchmark suite complete"
 
-# Lint and test the benchmark tooling itself (no database, no timing)
+# Lint and test the benchmark tooling that needs no database
 bench-test:
-    #!/usr/bin/env bash
-    set -euo pipefail
     shellcheck scripts/bench_*.sh scripts/provision_bench_vps.sh test/bench/*.sh
-    for t in test/bench/*_test.sh; do "$t"; done
+    ./test/bench/profile_test.sh
+    ./test/bench/provision_profile_test.sh
 
-# Test the daily drift comparison on synthetic histories (any database; no extension)
-bench-drift-test:
-    psql -v ON_ERROR_STOP=1 -q -d postgres -f test/bench/drift_test.sql
+# Test the benchmark tooling against PostgreSQL (needs jsonb_delta installed)
+bench-db-test:
+    psql -X -v ON_ERROR_STOP=1 -q -d postgres -f test/bench/drift_test.sql
+    ./test/bench/run_test.sh
 
 # Check every benchmark script runs clean, twice (exit status only, no timing)
 bench-smoke:

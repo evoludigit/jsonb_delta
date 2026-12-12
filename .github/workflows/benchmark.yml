@@ -26,7 +26,8 @@ jobs:
       - name: Lint and test the benchmark tooling
         run: |
           shellcheck scripts/bench_*.sh scripts/provision_bench_vps.sh test/bench/*.sh
-          for t in test/bench/*_test.sh; do "$t"; done
+          ./test/bench/profile_test.sh
+          ./test/bench/provision_profile_test.sh
 
       - name: Install Rust toolchain
         uses: dtolnay/rust-toolchain@stable
@@ -88,8 +89,10 @@ jobs:
           sudo -u postgres psql -p "$PG_PORT" -v ON_ERROR_STOP=1 \
             -c "CREATE ROLE \"$(whoami)\" LOGIN SUPERUSER;"
 
-      - name: Test the daily drift comparison
-        run: psql -v ON_ERROR_STOP=1 -q -d postgres -f test/bench/drift_test.sql
+      - name: Test the benchmark tooling against PostgreSQL
+        run: |
+          psql -X -v ON_ERROR_STOP=1 -q -d postgres -f test/bench/drift_test.sql
+          ./test/bench/run_test.sh
 
       - name: Smoke-test the benchmark suite
         run: ./test/benchmark_smoke.sh
