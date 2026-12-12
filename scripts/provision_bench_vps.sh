@@ -5,8 +5,9 @@
 # jsonb_delta's published performance numbers are taken on a machine a third
 # party can rent: a figure is reproducible only when it is keyed to a commit and
 # to a machine profile anyone can provision again, which a developer laptop is
-# not. Routine regression tracking belongs on a dedicated in-house box; this host
-# is for the occasional run that produces a dated artifact in benchmarks/.
+# not. Routine regression tracking belongs on a dedicated in-house box
+# (scripts/bench_daily.sh); this host is for the occasional run that produces a
+# dated artifact in benchmarks/.
 #
 # Provisioning and teardown live in this one file on purpose: a teardown step
 # that lives in someone's memory is a standing charge waiting to happen.

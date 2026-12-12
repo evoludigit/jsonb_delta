@@ -183,8 +183,23 @@ just bench-suite    # every test/benchmark_*.sql
 just bench-smoke    # every script runs clean, twice (what CI checks)
 ```
 
-See [docs/PERFORMANCE.md](docs/PERFORMANCE.md#benchmark-reproduction) for setup
-and for which numbers are publishable.
+The tooling that runs and tracks benchmarks has its own tests, all run by the
+benchmark CI job:
+
+```bash
+just bench-test     # no database: shellcheck, machine profile, Hetzner profile, notifier
+just bench-db-test  # PostgreSQL with jsonb_delta: drift comparison, runner, daily driver
+```
+
+`test/bench/drift_test.sql` checks the daily comparison on synthetic histories
+with known answers (a regression is flagged, noise is not, a new machine profile
+starts a new baseline). `test/bench/daily_test.sh` runs the daily driver end to
+end against a fake `/proc` and `/sys`, with stand-in scenarios; it needs
+`BENCH_PG_CONFIG` (default: `pg_config` on `PATH`) to name the server it
+installed into.
+
+See [docs/PERFORMANCE.md](docs/PERFORMANCE.md#benchmark-reproduction) for setup,
+for which numbers are publishable, and for the daily in-house tracking.
 
 ### 4. Smoke Tests
 
@@ -216,6 +231,8 @@ just test-rust                # Rust unit tests only
 just test-sql                 # SQL integration tests only
 just bench                    # Harness A/B benchmarks
 just bench-smoke              # Benchmark scripts run clean (exit status only)
+just bench-test               # Benchmark tooling tests (no database)
+just bench-db-test            # Benchmark tooling tests (needs PostgreSQL)
 
 # Development workflow
 just check                    # Fast: formatting + clippy (no tests)
