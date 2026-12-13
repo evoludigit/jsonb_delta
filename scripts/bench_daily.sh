@@ -18,7 +18,9 @@
 #   4. build the extension in release mode at the commit, then wait for the
 #      load of the build to settle
 #   5. start a throwaway cluster on a private socket with nothing preloaded
-#      (pg_tviews' utility hook would distort the timings) and check that
+#      (pg_tviews' utility hook would distort the timings) and check that, and
+#      that the server was built without assertions (cargo pgrx init builds its
+#      PostgreSQLs with --enable-cassert, which distorts them just as much)
 #   6. run the commit's scripts/bench_run.sh while watching the box: if it gets
 #      busy at any point, the results are discarded
 #   7. append the results to DIR/history.csv, keyed by date, commit, profile id
@@ -57,6 +59,7 @@
 #   BENCH_SCENARIOS       scenario glob passed to bench_run.sh
 #   BENCH_SYSROOT         prefix for /proc and /sys reads
 #   BENCH_POSTGRESQL_CONF_EXTRA  appended to the cluster's postgresql.conf
+#   BENCH_ALLOW_ASSERTS=1 measure even on a server built with assertions
 
 set -euo pipefail
 
@@ -298,6 +301,12 @@ psql_bench() { psql -X -q -v ON_ERROR_STOP=1 "$@"; }
 preloaded="$(psql_bench -At -c 'SHOW shared_preload_libraries')"
 [[ -z "$preloaded" ]] || quit $EXIT_SETUP \
     "refusing to measure: shared_preload_libraries is '$preloaded' (a preloaded hook, pg_tviews above all, distorts the timings)"
+
+if [[ "$(psql_bench -At -c 'SHOW debug_assertions')" == on ]]; then
+    [[ "${BENCH_ALLOW_ASSERTS:-0}" == 1 ]] || quit $EXIT_SETUP \
+        "refusing to measure: this PostgreSQL was built with assertions (debug_assertions = on, as cargo pgrx init builds them), which distorts the timings; point --pg-config at a release build"
+    log "measuring on a server built with assertions (BENCH_ALLOW_ASSERTS=1)"
+fi
 
 # ---------------------------------------------------------------------------
 # Run, watched

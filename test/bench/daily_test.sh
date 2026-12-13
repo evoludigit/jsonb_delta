@@ -12,6 +12,8 @@
 #
 # BENCH_BUSY_PATTERN is empty unless a case sets busy_pattern: under CI the test
 # itself runs inside the very Runner.Worker process the real gate looks for.
+# BENCH_ALLOW_ASSERTS=1 unless a case sets allow_asserts: a developer's pgrx-built
+# PostgreSQL has assertions on.
 #
 # Needs BENCH_PG_CONFIG: the pg_config of a PostgreSQL with jsonb_delta installed
 # (its initdb and pg_ctl are used for the throwaway clusters).
@@ -97,7 +99,7 @@ last_notification() { tail -n1 "$NOTIFIED"; }
 daily() {
     local out="$1" scenarios="$2"; shift 2
     BENCH_SKIP_BUILD=1 BENCH_SYSROOT="$SYSROOT" BENCH_BUSY_PROM="$PROM" BENCH_BUSY_PATTERN="${busy_pattern:-}" \
-    BENCH_SCENARIOS="$scenarios/scenarios_*.sql" BENCH_SAMPLE_SECONDS=0.2 \
+    BENCH_ALLOW_ASSERTS="${allow_asserts:-1}" BENCH_SCENARIOS="$scenarios/scenarios_*.sql" BENCH_SAMPLE_SECONDS=0.2 \
         "$DAILY" --history "$HISTORY" --work "$WORK/w" --pg-config "$BENCH_PG_CONFIG" \
                  --no-fetch --push --notify "$WORK/notify" "$@" >"$out.log" 2>&1
     echo $? > "$out.status"
@@ -239,6 +241,20 @@ BENCH_POSTGRESQL_CONF_EXTRA="shared_preload_libraries = 'plpgsql'" \
     daily "$WORK/preload" "$WORK/fast" --commit HEAD~4
 check "a cluster with a preloaded library is refused with exit 4" test "$(status_of "$WORK/preload")" = 4
 check "the refusal names shared_preload_libraries" grep -q 'shared_preload_libraries' "$WORK/preload.log"
+
+# --- a server built with assertions is refused --------------------------------------
+# Only the branch this server can show is exercised: a pgrx-built PostgreSQL has
+# assertions (refused), a packaged one does not (measured).
+rows_before="$(rows)"
+allow_asserts=0 daily "$WORK/asserts" "$WORK/fast" --commit HEAD~5
+if "$BENCH_PG_CONFIG" --configure --cppflags | grep -qE 'enable-cassert|USE_ASSERT_CHECKING'; then
+    check "a server built with assertions is refused with exit 4" test "$(status_of "$WORK/asserts")" = 4
+    check "the refusal names debug_assertions" grep -q 'debug_assertions' "$WORK/asserts.log"
+    check "and records nothing" test "$(rows)" = "$rows_before"
+else
+    check "a release-built server is measured without BENCH_ALLOW_ASSERTS" test "$(status_of "$WORK/asserts")" = 0
+    show_log_on_fail "$WORK/asserts" 0
+fi
 
 # --- argument errors ----------------------------------------------------------------
 "$DAILY" --bogus >/dev/null 2>&1

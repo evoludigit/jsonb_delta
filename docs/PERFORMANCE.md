@@ -389,6 +389,9 @@ One run:
    build's load to settle.
 4. Starts a throwaway cluster on a private socket with nothing preloaded, and
    checks that it is so: a preloaded hook such as pg_tviews' distorts timings.
+   It also refuses a server built with assertions (`debug_assertions = on`),
+   which is how `cargo pgrx init` builds its PostgreSQLs: the box needs a
+   release build, such as a distribution package or a plain `./configure`.
 5. Runs `scripts/bench_run.sh` while re-checking the box every few seconds. If
    CI wakes up during the run, the results are discarded.
 6. Appends the results to `history.csv`, keyed by date, commit, profile id and
@@ -413,7 +416,7 @@ new baseline instead of raising an alarm. A scenario whose arms disagree is
 | 1 | Recorded: a scenario regressed beyond its noise |
 | 2 | Refused: the box was not quiet; nothing recorded |
 | 3 | The harness self-test failed, or a scenario's arms disagreed |
-| 4 | Setup error (build, cluster, arguments), or recorded but not pushed |
+| 4 | Setup error (build, cluster, a preloaded library or an assertion build, arguments), or recorded but not pushed |
 
 Results go to the `bench-history` branch: `history.csv`, `profiles/<id>.txt`
 and one report per run in `runs/`. On the box, a systemd user timer
