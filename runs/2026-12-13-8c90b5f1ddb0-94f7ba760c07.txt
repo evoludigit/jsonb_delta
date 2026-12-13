@@ -1,0 +1,114 @@
+# jsonb_delta daily benchmark (internal: compare only with this profile's history)
+run_at:     2026-12-13T08:16:25Z
+commit:     8c90b5f1ddb0a542b06e39cbb71b99b193bd8fb4
+profile_id: 94f7ba760c07
+pg_version: PostgreSQL 17.12
+
+## Drift against the last runs on this profile
+        scenario         | verdict  | runs | baseline_speedup | speedup | z | delta_change_pct 
+-------------------------+----------+------+------------------+---------+---+------------------
+ batch10_int_0100_inmem  | baseline |    0 |                  |   1.046 |   |                 
+ batch_5000_n50          | baseline |    0 |                  |   3.904 |   |                 
+ batch_500_n5            | baseline |    0 |                  |   0.636 |   |                 
+ batch_500_n50           | baseline |    0 |                  |   3.224 |   |                 
+ delete_int_0010_inmem   | baseline |    0 |                  |   1.937 |   |                 
+ delete_int_0010_stored  | baseline |    0 |                  |   1.753 |   |                 
+ delete_int_0050_inmem   | baseline |    0 |                  |   2.157 |   |                 
+ delete_int_0050_stored  | baseline |    0 |                  |   1.578 |   |                 
+ delete_int_0100_inmem   | baseline |    0 |                  |   2.316 |   |                 
+ delete_int_0100_stored  | baseline |    0 |                  |   1.609 |   |                 
+ delete_int_1000_inmem   | baseline |    0 |                  |   3.428 |   |                 
+ delete_int_1000_stored  | baseline |    0 |                  |   1.896 |   |                 
+ delete_text_0010_inmem  | baseline |    0 |                  |   1.992 |   |                 
+ delete_text_0010_stored | baseline |    0 |                  |   1.899 |   |                 
+ delete_text_0050_inmem  | baseline |    0 |                  |   2.269 |   |                 
+ delete_text_0050_stored | baseline |    0 |                  |   1.596 |   |                 
+ delete_text_0100_inmem  | baseline |    0 |                  |   2.460 |   |                 
+ delete_text_0100_stored | baseline |    0 |                  |   1.624 |   |                 
+ delete_text_1000_inmem  | baseline |    0 |                  |   3.357 |   |                 
+ delete_text_1000_stored | baseline |    0 |                  |   1.970 |   |                 
+ merge_int_0050_inmem    | baseline |    0 |                  |   0.972 |   |                 
+ merge_int_1000_inmem    | baseline |    0 |                  |   0.989 |   |                 
+ ops_n1_posts200         | baseline |    0 |                  |   0.316 |   |                 
+ ops_n2_posts200         | baseline |    0 |                  |   0.555 |   |                 
+ ops_n4_posts200         | baseline |    0 |                  |   1.169 |   |                 
+ ops_n8_posts200         | baseline |    0 |                  |   2.465 |   |                 
+ repro_5000_n50          | baseline |    0 |                  |  13.343 |   |                 
+ repro_500_n20           | baseline |    0 |                  |   5.865 |   |                 
+ repro_500_n5            | baseline |    0 |                  |   1.066 |   |                 
+ repro_500_n50           | baseline |    0 |                  |  12.600 |   |                 
+ size_posts1000_n4       | baseline |    0 |                  |   1.227 |   |                 
+ size_posts100_n4        | baseline |    0 |                  |   0.855 |   |                 
+ size_posts10_n4         | baseline |    0 |                  |   1.010 |   |                 
+ update_int_0010_inmem   | baseline |    0 |                  |   1.971 |   |                 
+ update_int_0010_stored  | baseline |    0 |                  |   1.571 |   |                 
+ update_int_0050_inmem   | baseline |    0 |                  |   2.172 |   |                 
+ update_int_0050_stored  | baseline |    0 |                  |   1.605 |   |                 
+ update_int_0100_inmem   | baseline |    0 |                  |   2.313 |   |                 
+ update_int_0100_stored  | baseline |    0 |                  |   1.585 |   |                 
+ update_int_1000_inmem   | baseline |    0 |                  |   2.900 |   |                 
+ update_int_1000_stored  | baseline |    0 |                  |   1.949 |   |                 
+ update_text_0010_inmem  | baseline |    0 |                  |   2.023 |   |                 
+ update_text_0010_stored | baseline |    0 |                  |   1.607 |   |                 
+ update_text_0050_inmem  | baseline |    0 |                  |   2.301 |   |                 
+ update_text_0050_stored | baseline |    0 |                  |   1.628 |   |                 
+ update_text_0100_inmem  | baseline |    0 |                  |   2.478 |   |                 
+ update_text_0100_stored | baseline |    0 |                  |   1.627 |   |                 
+ update_text_1000_inmem  | baseline |    0 |                  |   3.691 |   |                 
+ update_text_1000_stored | baseline |    0 |                  |   1.934 |   |                 
+(49 rows)
+
+## bench.report
+        scenario         | n  | native_median_ms | native_p95_ms | delta_median_ms | delta_p95_ms | speedup | verdict |            run_at             
+-------------------------+----+------------------+---------------+-----------------+--------------+---------+---------+-------------------------------
+ ops_n1_posts200         | 10 |           0.1810 |        0.2056 |          0.5730 |       0.6063 |  0.3159 | SLOWER  | 2026-12-13 09:16:26.629331+01
+ ops_n2_posts200         | 10 |           0.3150 |        0.3504 |          0.5680 |       0.5982 |  0.5546 | SLOWER  | 2026-12-13 09:16:26.629331+01
+ ops_n4_posts200         | 10 |           0.6815 |        0.7408 |          0.5830 |       0.5856 |  1.1690 | faster  | 2026-12-13 09:16:26.629331+01
+ ops_n8_posts200         | 10 |           1.3715 |        1.3989 |          0.5565 |       0.5901 |  2.4645 | faster  | 2026-12-13 09:16:26.629331+01
+ update_int_0010_inmem   | 10 |           0.1340 |        0.1502 |          0.0680 |       0.0702 |  1.9706 | faster  | 2026-12-13 09:16:26.629331+01
+ update_int_0010_stored  | 10 |           0.1430 |        0.2065 |          0.0910 |       0.1008 |  1.5714 | faster  | 2026-12-13 09:16:26.629331+01
+ update_int_0050_inmem   | 10 |           0.1955 |        0.2096 |          0.0900 |       0.1080 |  2.1722 | faster  | 2026-12-13 09:16:26.629331+01
+ update_int_0050_stored  | 10 |           0.2520 |        0.2552 |          0.1570 |       0.1726 |  1.6051 | faster  | 2026-12-13 09:16:26.629331+01
+ update_int_0100_inmem   | 10 |           0.2590 |        0.2815 |          0.1120 |       0.1120 |  2.3125 | faster  | 2026-12-13 09:16:26.629331+01
+ update_int_0100_stored  | 10 |           0.3575 |        0.3828 |          0.2255 |       0.2462 |  1.5854 | faster  | 2026-12-13 09:16:26.629331+01
+ update_int_1000_inmem   | 10 |           2.1405 |        2.1886 |          0.7380 |       0.7620 |  2.9004 | faster  | 2026-12-13 09:16:26.629331+01
+ update_int_1000_stored  | 10 |           3.1375 |        3.1447 |          1.6100 |       1.6616 |  1.9488 | faster  | 2026-12-13 09:16:26.629331+01
+ update_text_0010_inmem  | 10 |           0.1345 |        0.1443 |          0.0665 |       0.0670 |  2.0226 | faster  | 2026-12-13 09:16:26.629331+01
+ update_text_0010_stored | 10 |           0.1430 |        0.1590 |          0.0890 |       0.0982 |  1.6067 | faster  | 2026-12-13 09:16:26.629331+01
+ update_text_0050_inmem  | 10 |           0.1910 |        0.1959 |          0.0830 |       0.0840 |  2.3012 | faster  | 2026-12-13 09:16:26.629331+01
+ update_text_0050_stored | 10 |           0.2410 |        0.2551 |          0.1480 |       0.1516 |  1.6284 | faster  | 2026-12-13 09:16:26.629331+01
+ update_text_0100_inmem  | 10 |           0.2565 |        0.2816 |          0.1035 |       0.1163 |  2.4783 | faster  | 2026-12-13 09:16:26.629331+01
+ update_text_0100_stored | 10 |           0.3530 |        0.3648 |          0.2170 |       0.2318 |  1.6267 | faster  | 2026-12-13 09:16:26.629331+01
+ update_text_1000_inmem  | 10 |           2.0375 |        2.0431 |          0.5520 |       0.5596 |  3.6911 | faster  | 2026-12-13 09:16:26.629331+01
+ update_text_1000_stored | 10 |           3.0145 |        3.0386 |          1.5585 |       1.6146 |  1.9342 | faster  | 2026-12-13 09:16:26.629331+01
+ delete_int_0010_inmem   | 10 |           0.1220 |        0.1236 |          0.0630 |       0.0640 |  1.9365 | faster  | 2026-12-13 09:16:26.629331+01
+ delete_int_0010_stored  | 10 |           0.1280 |        0.1351 |          0.0730 |       0.0740 |  1.7534 | faster  | 2026-12-13 09:16:26.629331+01
+ delete_int_0050_inmem   | 10 |           0.1790 |        0.2042 |          0.0830 |       0.0857 |  2.1566 | faster  | 2026-12-13 09:16:26.629331+01
+ delete_int_0050_stored  | 10 |           0.2280 |        0.2571 |          0.1445 |       0.1580 |  1.5779 | faster  | 2026-12-13 09:16:26.629331+01
+ delete_int_0100_inmem   | 10 |           0.2455 |        0.2471 |          0.1060 |       0.1164 |  2.3160 | faster  | 2026-12-13 09:16:26.629331+01
+ delete_int_0100_stored  | 10 |           0.3460 |        0.3574 |          0.2150 |       0.2290 |  1.6093 | faster  | 2026-12-13 09:16:26.629331+01
+ delete_int_1000_inmem   | 10 |           2.1100 |        2.1256 |          0.6155 |       0.6187 |  3.4281 | faster  | 2026-12-13 09:16:26.629331+01
+ delete_int_1000_stored  | 10 |           3.0920 |        3.1273 |          1.6310 |       1.6433 |  1.8958 | faster  | 2026-12-13 09:16:26.629331+01
+ delete_text_0010_inmem  | 10 |           0.1215 |        0.1236 |          0.0610 |       0.0626 |  1.9918 | faster  | 2026-12-13 09:16:26.629331+01
+ delete_text_0010_stored | 10 |           0.1310 |        0.1376 |          0.0690 |       0.1088 |  1.8986 | faster  | 2026-12-13 09:16:26.629331+01
+ delete_text_0050_inmem  | 10 |           0.1770 |        0.1786 |          0.0780 |       0.0834 |  2.2692 | faster  | 2026-12-13 09:16:26.629331+01
+ delete_text_0050_stored | 10 |           0.2290 |        0.2317 |          0.1435 |       0.1576 |  1.5958 | faster  | 2026-12-13 09:16:26.629331+01
+ delete_text_0100_inmem  | 10 |           0.2435 |        0.2494 |          0.0990 |       0.1006 |  2.4596 | faster  | 2026-12-13 09:16:26.629331+01
+ delete_text_0100_stored | 10 |           0.3435 |        0.3460 |          0.2115 |       0.2306 |  1.6241 | faster  | 2026-12-13 09:16:26.629331+01
+ delete_text_1000_inmem  | 10 |           2.0530 |        2.0621 |          0.6115 |       0.6120 |  3.3573 | faster  | 2026-12-13 09:16:26.629331+01
+ delete_text_1000_stored | 10 |           2.7815 |        2.8100 |          1.4120 |       1.4615 |  1.9699 | faster  | 2026-12-13 09:16:26.629331+01
+ size_posts10_n4         | 10 |           0.0990 |        0.1027 |          0.0980 |       0.1100 |  1.0102 | parity  | 2026-12-13 09:16:26.629331+01
+ size_posts100_n4        | 10 |           0.2650 |        0.2666 |          0.3100 |       0.3159 |  0.8548 | SLOWER  | 2026-12-13 09:16:26.629331+01
+ size_posts1000_n4       | 10 |           2.7875 |        2.7947 |          2.2710 |       2.3062 |  1.2274 | faster  | 2026-12-13 09:16:26.629331+01
+ batch10_int_0100_inmem  | 10 |           0.2855 |        0.3141 |          0.2730 |       0.2894 |  1.0458 | parity  | 2026-12-13 09:16:26.629331+01
+ repro_500_n5            | 10 |           1.2520 |        1.5719 |          1.1745 |       1.2166 |  1.0660 | parity  | 2026-12-13 09:16:26.629331+01
+ repro_500_n20           | 10 |           7.2820 |        7.6637 |          1.2415 |       1.2522 |  5.8655 | faster  | 2026-12-13 09:16:26.629331+01
+ repro_500_n50           | 10 |          19.0885 |       19.1954 |          1.5150 |       1.5336 | 12.5997 | faster  | 2026-12-13 09:16:26.629331+01
+ repro_5000_n50          | 10 |         175.3315 |      176.7757 |         13.1400 |      13.6068 | 13.3433 | faster  | 2026-12-13 09:16:26.629331+01
+ batch_500_n5            | 10 |           0.7405 |        0.7696 |          1.1645 |       1.5408 |  0.6359 | SLOWER  | 2026-12-13 09:16:26.629331+01
+ batch_500_n50           | 10 |           4.2255 |        4.2706 |          1.3105 |       1.3240 |  3.2243 | faster  | 2026-12-13 09:16:26.629331+01
+ batch_5000_n50          | 10 |          43.5410 |       44.1305 |         11.1535 |      11.3101 |  3.9038 | faster  | 2026-12-13 09:16:26.629331+01
+ merge_int_0050_inmem    | 10 |           0.0690 |        0.0690 |          0.0710 |       0.0720 |  0.9718 | parity  | 2026-12-13 09:16:26.629331+01
+ merge_int_1000_inmem    | 10 |           0.3475 |        0.3528 |          0.3515 |       0.3577 |  0.9886 | parity  | 2026-12-13 09:16:26.629331+01
+(49 rows)
+

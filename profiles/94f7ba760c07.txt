@@ -1,0 +1,15 @@
+cpu: Intel(R) Xeon(R) CPU E5-1650 v4 @ 3.60GHz
+cores: 6
+threads: 12
+smt: on
+ram_gib: 94
+kernel: 6.12.115+deb13.1-amd64
+os: Debian GNU/Linux 13 (trixie)
+virt: none
+board: Supermicro Super Server
+governor: performance
+scaling_driver: intel_cpufreq
+turbo: on
+pg_version: PostgreSQL 17.12
+pg_build: 578788d296eb
+profile_id: 94f7ba760c07
