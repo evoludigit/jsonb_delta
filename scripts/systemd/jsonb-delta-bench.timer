@@ -1,0 +1,17 @@
+# Three slots a night for the daily benchmark. The first that finds the box
+# quiet records the run; the later ones see it is already recorded and stop.
+# The slots avoid Debian's apt-daily (around 02:30), the weekly filesystem
+# scrubs (Sunday 03:10) and apt-daily-upgrade (around 06:45).
+
+[Unit]
+Description=Nightly slots for the jsonb_delta daily benchmark
+
+[Timer]
+OnCalendar=*-*-* 03:40:00
+OnCalendar=*-*-* 04:40:00
+OnCalendar=*-*-* 05:40:00
+AccuracySec=1min
+Persistent=false
+
+[Install]
+WantedBy=timers.target

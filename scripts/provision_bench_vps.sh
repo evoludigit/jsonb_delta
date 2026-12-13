@@ -5,8 +5,9 @@
 # jsonb_delta's published performance numbers are taken on a machine a third
 # party can rent: a figure is reproducible only when it is keyed to a commit and
 # to a machine profile anyone can provision again, which a developer laptop is
-# not. Routine regression tracking belongs on a dedicated in-house box; this host
-# is for the occasional run that produces a dated artifact in benchmarks/.
+# not. Routine regression tracking belongs on a dedicated in-house box
+# (scripts/bench_daily.sh); this host is for the occasional run that produces a
+# dated artifact in benchmarks/.
 #
 # Provisioning and teardown live in this one file on purpose: a teardown step
 # that lives in someone's memory is a standing charge waiting to happen.
@@ -44,9 +45,11 @@ BENCH_LOCATION="${BENCH_LOCATION:-nbg1}"
 BENCH_IMAGE="${BENCH_IMAGE:-ubuntu-24.04}"
 BENCH_PG_MAJOR="${BENCH_PG_MAJOR:-17}"
 BENCH_PGRX_VERSION="${BENCH_PGRX_VERSION:-0.20.1}"
+BENCH_PG_CONFIG="${BENCH_PG_CONFIG:-/usr/lib/postgresql/$BENCH_PG_MAJOR/bin/pg_config}"
 BENCH_LABEL="purpose=jsonb-delta-bench"
 BENCH_SSH_KEY="${BENCH_SSH_KEY:-}"          # name of the key registered in hcloud
 BENCH_SSH_IDENTITY="${BENCH_SSH_IDENTITY:-}" # local private key matching it
+REMOTE_OUT="/tmp/jsonb_delta_bench"          # where the host writes its results
 
 # Without an explicit identity, ssh offers its default keys, which will not be the
 # one registered with the provider — and the failure surfaces only after the
@@ -56,6 +59,7 @@ SSH_OPTS=(-o StrictHostKeyChecking=accept-new -o ConnectTimeout=10)
 
 DRY_RUN=0
 RESULTS_DIR="${RESULTS_DIR:-benchmarks}"
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 
 # ---------------------------------------------------------------------------
 # Plumbing
@@ -208,7 +212,9 @@ EOF
 # profile — print the machine profile the results must be keyed to
 #
 # Numbers without a named machine profile cannot be checked by anyone else, so
-# this is part of the deliverable, not diagnostics.
+# this is part of the deliverable, not diagnostics. The hardware, OS and
+# PostgreSQL fields come from bench_profile.sh, run on the host itself, so a
+# published run and a daily in-house run describe their machines the same way.
 # ---------------------------------------------------------------------------
 cmd_profile() {
     require_hcloud
@@ -223,12 +229,14 @@ cmd_profile() {
         echo "location:      $BENCH_LOCATION"
         echo "image:         $BENCH_IMAGE"
         echo "commit:        $(git rev-parse --short HEAD 2>/dev/null || echo unknown)"
-        [[ $DRY_RUN -eq 0 ]] && {
-            echo "cpu:           $(ssh "${SSH_OPTS[@]}" "root@$ip" "lscpu | sed -n 's/^Model name: *//p'" 2>/dev/null || echo unknown)"
-            echo "vcpu/ram:      $(ssh "${SSH_OPTS[@]}" "root@$ip" "nproc" 2>/dev/null || echo '?') vCPU / $(ssh "${SSH_OPTS[@]}" "root@$ip" "free -g | awk '/^Mem:/{print \$2}'" 2>/dev/null || echo '?') GB"
-            echo "postgresql:    $(ssh "${SSH_OPTS[@]}" "root@$ip" "psql --version" 2>/dev/null || echo unknown)"
-        }
+        if [[ $DRY_RUN -eq 0 ]]; then
+            ssh "${SSH_OPTS[@]}" "root@$ip" bash -s -- --pg-config "$BENCH_PG_CONFIG" \
+                < "$SCRIPT_DIR/bench_profile.sh"
+        fi
     } | tee "$RESULTS_DIR/machine-profile.txt"
+    # A profile missing its id is not a profile: fail rather than publish it.
+    [[ $DRY_RUN -eq 1 ]] || grep -q '^profile_id: ' "$RESULTS_DIR/machine-profile.txt" \
+        || die "could not capture the machine profile on $ip"
 }
 
 # ---------------------------------------------------------------------------
@@ -253,57 +261,53 @@ cmd_run() {
     log "running harness on $ip"
 
     if [[ $DRY_RUN -eq 1 ]]; then
-        log "dry run: would rsync the working tree, build --release, and run bench.run_all()"
+        log "dry run: would rsync the working tree, build --release, and run scripts/bench_run.sh"
         return 0
     fi
 
     rsync -az -e "ssh ${SSH_OPTS[*]}" --exclude target --exclude .git ./ "root@$ip:/opt/jsonb_delta/"
-    # Reason: SC2087 as above — $BENCH_PG_MAJOR selects the pgrx feature flag and
-    # must be resolved before the heredoc is sent.
+    local run_status=0
+    # Reason: SC2087 as above — $BENCH_PG_MAJOR (the pgrx feature flag),
+    # $BENCH_PG_CONFIG and $REMOTE_OUT must be resolved before the heredoc is sent.
     # shellcheck disable=SC2087
-    ssh "${SSH_OPTS[@]}" "root@$ip" bash -s <<EOF
+    ssh "${SSH_OPTS[@]}" "root@$ip" bash -s <<EOF || run_status=$?
 set -euo pipefail
 cd /opt/jsonb_delta
 export PATH="/root/.cargo/bin:\$PATH"
 cargo pgrx install --release --no-default-features --features pg$BENCH_PG_MAJOR \
-    --pg-config /usr/lib/postgresql/$BENCH_PG_MAJOR/bin/pg_config
+    --pg-config $BENCH_PG_CONFIG
 sudo -u postgres dropdb --if-exists bench
 sudo -u postgres createdb bench
 
-# harness_test.sql is the calibration gate, and ON_ERROR_STOP makes it a real
-# one: if the instrument cannot detect a known-slower arm, no scenario runs and
-# the host is torn down without producing numbers.
-sudo -u postgres psql -d bench -v ON_ERROR_STOP=1 \
-    -c 'CREATE EXTENSION IF NOT EXISTS jsonb_delta;' \
-    -f test/bench/harness.sql \
-    -f test/bench/harness_test.sql
-
-for f in test/bench/scenarios_*.sql; do
-    echo "loading \$f"
-    sudo -u postgres psql -d bench -v ON_ERROR_STOP=1 -q -f "\$f"
-done
-
-# The calibration controls have served their purpose by this point, and two of
-# them sleep on purpose -- keeping them in the matrix would bill minutes of wall
-# clock to re-prove something already proven.
-sudo -u postgres psql -d bench -qc "DELETE FROM bench.scenario WHERE name LIKE 'control_%';"
-sudo -u postgres psql -d bench -c 'SELECT count(*) FROM bench.run_all();'
+# bench_run.sh is the run every benchmark shares: fixtures, then the harness
+# self-test as a real gate (if the instrument cannot detect a known-slower arm,
+# nothing is measured), then every scenario.
+rm -rf "$REMOTE_OUT" && install -d -o postgres "$REMOTE_OUT"
+sudo -u postgres ./scripts/bench_run.sh --db bench \
+    --csv "$REMOTE_OUT/results.csv" --report "$REMOTE_OUT/report.txt"
 EOF
 
     local stamp base
     stamp="$(date -u +%Y-%m-%d)"
     base="$RESULTS_DIR/results-$stamp-$BENCH_TYPE"
 
-    { cat "$RESULTS_DIR/machine-profile.txt" 2>/dev/null || true; echo; } > "$base.txt"
-    ssh "${SSH_OPTS[@]}" "root@$ip" "sudo -u postgres psql -d bench -c 'SELECT * FROM bench.report;'" >> "$base.txt"
-
     # Raw per-trial timings as well as the summary. Retaining the evidence rather
     # than only the conclusion is the substance of #15; a reader has to be able to
-    # recompute the statistics instead of trusting them.
-    ssh "${SSH_OPTS[@]}" "root@$ip" "sudo -u postgres psql -d bench -c \"COPY (SELECT scenario, description, n_trials, native_median_ms, native_p95_ms, delta_median_ms, delta_p95_ms, speedup, outputs_match, native_trials_ms, delta_trials_ms FROM bench.result r JOIN (SELECT scenario s, max(id) i FROM bench.result GROUP BY 1) l ON l.i = r.id ORDER BY scenario) TO STDOUT WITH CSV HEADER\"" \
-        > "$base.csv"
-    log "results written to $base.{txt,csv}"
+    # recompute the statistics instead of trusting them. They are fetched even when
+    # the run failed on disagreeing arms: the mismatch is itself the finding.
+    # Reason: SC2029 is intended below too: REMOTE_OUT is this script's constant.
+    # shellcheck disable=SC2029
+    if ssh "${SSH_OPTS[@]}" "root@$ip" test -s "$REMOTE_OUT/results.csv"; then
+        { cat "$RESULTS_DIR/machine-profile.txt" 2>/dev/null || true; echo; } > "$base.txt"
+        # shellcheck disable=SC2029
+        ssh "${SSH_OPTS[@]}" "root@$ip" cat "$REMOTE_OUT/report.txt" >> "$base.txt"
+        # shellcheck disable=SC2029
+        ssh "${SSH_OPTS[@]}" "root@$ip" cat "$REMOTE_OUT/results.csv" > "$base.csv"
+        log "results written to $base.{txt,csv}"
+    fi
+    [[ $run_status -eq 0 ]] || warn "the benchmark run failed (exit $run_status): see the output above"
     warn "the host is still running and still billing — run '$0 down' when finished"
+    return "$run_status"
 }
 
 # ---------------------------------------------------------------------------

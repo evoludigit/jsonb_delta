@@ -314,7 +314,7 @@ just install /path/to/that/server/bin/pg_config   # or plain `just install`
 | Command | What it does |
 |---------|--------------|
 | `just bench-setup` | Create `jsonb_delta_bench` and (re)load the fixtures from `test/fixtures/setup_benchmark_env.sql`. Safe to re-run. |
-| `just bench` | Fixtures, harness self-test (`test/bench/harness_test.sql`), then every harness scenario (`test/bench/scenarios_issue15.sql`, `scenarios_changeset.sql`): median and p95 per arm, a verdict, and no ratio when the arms' outputs differ. |
+| `just bench` | [`scripts/bench_run.sh`](../scripts/bench_run.sh): fixtures, harness self-test (`test/bench/harness_test.sql`), then every `test/bench/scenarios_*.sql`: median and p95 per arm, a verdict, and no ratio when the arms' outputs differ. The Hetzner host and the daily box run the same script; `--csv FILE` also writes the raw per-trial timings. |
 | `just bench-suite` | Fixtures, then every `test/benchmark_*.sql` script. |
 | `just bench-smoke` | `test/benchmark_smoke.sh`: a fresh database, fixtures, harness self-test, then each script twice. Checks exit status only, never timing. |
 
@@ -351,11 +351,87 @@ or a shared CI runner.
 
 ## Continuous Benchmarking
 
+Benchmarks run at three levels. Only the last one publishes numbers.
+
+| | CI smoke | Daily, in-house | Occasional, Hetzner |
+|---|---|---|---|
+| Purpose | The suite still runs | Catch regressions | Published figures |
+| Where | GitHub-hosted runners | One dedicated box of ours | A rented CCX13 |
+| When | Every pull request and push to `main` | Every night | Before a release, or when the daily trend moves |
+| Reads timings | No | Yes, against the same box's history | Yes |
+| Output | Pass or fail | The `bench-history` branch | Dated artifacts in `benchmarks/` |
+
+### CI smoke
+
 The [benchmark workflow](../.github/workflows/benchmark.yml) runs
 `test/benchmark_smoke.sh` on every pull request and every push to `main`. A
 script that errors, fails to re-run, or whose harness arms disagree fails the
-build. Timings are not checked: shared runners are too noisy for that, and
-published figures come from the dated artifacts in `benchmarks/`.
+build. Timings are not checked: shared runners are too noisy for that. The same
+job tests the benchmark tooling itself (`just bench-test`, `just bench-db-test`).
+
+### Daily in-house tracking
+
+[`scripts/bench_daily.sh`](../scripts/bench_daily.sh) measures `origin/main`
+every night on the same machine and compares it with that machine's own recent
+past. Its numbers are internal: they are never compared with, or published next
+to, the Hetzner figures.
+
+One run:
+
+1. Captures the machine profile with
+   [`scripts/bench_profile.sh`](../scripts/bench_profile.sh): CPU, cores, SMT,
+   RAM, kernel, OS, governor, turbo, PostgreSQL version and build, hashed into
+   a `profile_id`. The Hetzner script records its host with the same script.
+2. Refuses to start (exit 2) unless the box is quiet: a low 1-minute load
+   average, every CPU on the `performance` governor, and no CI job running
+   (a node-exporter gauge per runner, and a process pattern).
+3. Builds the extension in release mode at the commit and waits for the
+   build's load to settle.
+4. Starts a throwaway cluster on a private socket with nothing preloaded, and
+   checks that it is so: a preloaded hook such as pg_tviews' distorts timings.
+5. Runs `scripts/bench_run.sh` while re-checking the box every few seconds. If
+   CI wakes up during the run, the results are discarded.
+6. Appends the results to `history.csv`, keyed by date, commit, profile id and
+   PostgreSQL version, with the raw per-trial timings, and compares them with
+   [`test/bench/drift.sql`](../test/bench/drift.sql).
+
+The comparison works per scenario on `r = ln(native median / jsonb_delta
+median)`. The harness interleaves the two arms, so anything that slows the
+whole machine slows both and cancels out of `r`; a slower jsonb_delta does not.
+The baseline is the median of `r` over the last 10 verified runs on the same
+profile. A run is a regression when `r` falls more than 4σ below it, where σ is
+the larger of the baseline's spread (1.4826 × MAD) and the noise in the run's
+own raw trials. There is no fixed percentage: a scenario that is noisy from
+night to night is judged by its own spread. With fewer than 5 runs on a profile
+there is no verdict yet, so a kernel, CPU setting or PostgreSQL change starts a
+new baseline instead of raising an alarm. A scenario whose arms disagree is
+`unverified`: it fails the run and never enters a baseline.
+
+| Exit | Meaning |
+|------|---------|
+| 0 | Recorded: no regression, or the baseline is still building |
+| 1 | Recorded: a scenario regressed beyond its noise |
+| 2 | Refused: the box was not quiet; nothing recorded |
+| 3 | The harness self-test failed, or a scenario's arms disagreed |
+| 4 | Setup error (build, cluster, arguments), or recorded but not pushed |
+
+Results go to the `bench-history` branch: `history.csv`, `profiles/<id>.txt`
+and one report per run in `runs/`. On the box, a systemd user timer
+([`scripts/systemd/`](../scripts/systemd/)) tries three slots a night; the
+first that finds the box quiet records the run. Each run that measured
+something calls a notifier with its exit status; the example one pushes to an
+Uptime Kuma monitor, where a missing heartbeat means no slot found the box
+quiet. Installation steps are at the top of
+`scripts/systemd/jsonb-delta-bench.service`.
+
+### Published figures
+
+[`scripts/provision_bench_vps.sh`](../scripts/provision_bench_vps.sh) rents a
+Hetzner CCX13, runs `scripts/bench_run.sh` on it, records the machine profile
+and writes `benchmarks/results-<date>-<type>.{txt,csv}`. Creating the server
+bills, so `up` refuses to run without `BENCH_CONFIRM_SPEND=yes`, and `down`
+deletes everything it created. Run it before a release, or when the daily trend
+moves and the change needs a number anyone can reproduce.
 
 ---
 

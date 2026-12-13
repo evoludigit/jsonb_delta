@@ -20,6 +20,18 @@ jobs:
 
     steps:
       - uses: actions/checkout@v4
+        with:
+          # test/bench/daily_test.sh measures a few earlier commits by name.
+          fetch-depth: 0
+
+      # The tooling that records and compares benchmark runs; needs no database,
+      # so it runs first and fails fast.
+      - name: Lint and test the benchmark tooling
+        run: |
+          shellcheck scripts/bench_*.sh scripts/provision_bench_vps.sh scripts/systemd/*.sh test/bench/*.sh
+          ./test/bench/profile_test.sh
+          ./test/bench/provision_profile_test.sh
+          ./test/bench/notify_test.sh
 
       - name: Install Rust toolchain
         uses: dtolnay/rust-toolchain@stable
@@ -80,6 +92,12 @@ jobs:
           echo "PGPORT=$PG_PORT" >> "$GITHUB_ENV"
           sudo -u postgres psql -p "$PG_PORT" -v ON_ERROR_STOP=1 \
             -c "CREATE ROLE \"$(whoami)\" LOGIN SUPERUSER;"
+
+      - name: Test the benchmark tooling against PostgreSQL
+        run: |
+          psql -X -v ON_ERROR_STOP=1 -q -d postgres -f test/bench/drift_test.sql
+          ./test/bench/run_test.sh
+          BENCH_PG_CONFIG=/usr/lib/postgresql/19/bin/pg_config ./test/bench/daily_test.sh
 
       - name: Smoke-test the benchmark suite
         run: ./test/benchmark_smoke.sh
