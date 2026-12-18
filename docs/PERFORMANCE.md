@@ -404,8 +404,10 @@ whole machine slows both and cancels out of `r`; a slower jsonb_delta does not.
 The baseline is the median of `r` over the last 10 verified runs on the same
 profile. A run is a regression when `r` falls more than 4σ below it, where σ is
 the larger of the baseline's spread (1.4826 × MAD) and the noise in the run's
-own raw trials. There is no fixed percentage: a scenario that is noisy from
-night to night is judged by its own spread. With fewer than 5 runs on a profile
+own raw trials, never less than one microsecond step of the clock. A scenario
+that is noisy from night to night is judged by its own spread. The ratio must
+also have moved by more than 3%: a few nights can agree far more closely than
+nights usually do, and a sub-percent change would then clear 4σ. With fewer than 5 runs on a profile
 there is no verdict yet, so a kernel, CPU setting or PostgreSQL change starts a
 new baseline instead of raising an alarm. A scenario whose arms disagree is
 `unverified`: it fails the run and never enters a baseline.

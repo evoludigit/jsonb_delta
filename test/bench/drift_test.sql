@@ -24,14 +24,18 @@ CREATE SCHEMA drift_test;
 --
 -- add_run records one scenario of one run. Each arm gets n trials around its
 -- median, spread by trial_noise; the arms use different shifts, so their noise
--- does not cancel in the ratio.
+-- does not cancel in the ratio. A quantum above zero rounds every trial to a
+-- multiple of it, as a clock with that resolution would.
 -- ---------------------------------------------------------------------------
-CREATE FUNCTION drift_test.trials(median float8, noise float8, shift float8, n int)
+CREATE FUNCTION drift_test.trials(median float8, noise float8, shift float8, n int,
+                                  quantum float8 DEFAULT 0)
 RETURNS float8[]
 LANGUAGE sql IMMUTABLE
 AS $$
-    SELECT array_agg(median * (1 + noise * sin(shift + j * 2.39996)) ORDER BY j)
-      FROM generate_series(1, n) AS j;
+    SELECT array_agg(CASE WHEN quantum > 0 THEN round(v / quantum) * quantum ELSE v END
+                     ORDER BY j)
+      FROM (SELECT j, median * (1 + noise * sin(shift + j * 2.39996)) AS v
+              FROM generate_series(1, n) AS j) t;
 $$;
 
 CREATE FUNCTION drift_test.add_run(
@@ -42,13 +46,14 @@ CREATE FUNCTION drift_test.add_run(
     delta_ms     float8,
     trial_noise  float8  DEFAULT 0.02,
     matched      boolean DEFAULT true,
-    n            int     DEFAULT 10
+    n            int     DEFAULT 10,
+    quantum      float8  DEFAULT 0
 ) RETURNS void
 LANGUAGE plpgsql
 AS $$
 DECLARE
-    nt float8[] := drift_test.trials(native_ms, trial_noise, day * 1.3, n);
-    dt float8[] := drift_test.trials(delta_ms,  trial_noise, day * 2.9 + 1, n);
+    nt float8[] := drift_test.trials(native_ms, trial_noise, day * 1.3, n, quantum);
+    dt float8[] := drift_test.trials(delta_ms,  trial_noise, day * 2.9 + 1, n, quantum);
     nm float8 := (SELECT percentile_cont(0.5) WITHIN GROUP (ORDER BY v) FROM unnest(nt) v);
     dm float8 := (SELECT percentile_cont(0.5) WITHIN GROUP (ORDER BY v) FROM unnest(dt) v);
 BEGIN
@@ -168,6 +173,23 @@ BEGIN
         PERFORM drift_test.add_run(d, 'P1', 'polluted', 2.0, 9.0, matched => false);
     END LOOP;
 
+    -- 'tiny': arms of about 70 us, timed by a 1 us clock. Every trial rounds
+    -- to the same value, so neither the history nor today's trials have any
+    -- spread of their own.
+    FOR d IN 1 .. 20 LOOP
+        PERFORM drift_test.add_run(d, 'P1', 'tiny', 0.069, 0.071,
+                    trial_noise => 0.005, quantum => 0.001);
+    END LOOP;
+
+    -- 'tight' and 'tight_regressed': five quiet nights, three of them nearly
+    -- identical, so the between-run spread is a fraction of a percent.
+    FOR d IN 16 .. 20 LOOP
+        PERFORM drift_test.add_run(d, 'P1', s,
+                    2.0 * drift_test.wobble(d, 0.001),
+                    0.6 * drift_test.wobble(d, 0.001, 2.0), trial_noise => 0.002)
+           FROM unnest(ARRAY['tight', 'tight_regressed']) AS s;
+    END LOOP;
+
     -- 'young': a scenario added four days ago, one run short of a baseline.
     -- (Counting today's own run in its baseline would make it five.)
     FOR d IN 17 .. 20 LOOP
@@ -189,6 +211,10 @@ SELECT drift_test.add_run(21, 'P1', 'jumpy',        2.0,  1.2, trial_noise => 0.
 SELECT drift_test.add_run(21, 'P1', 'flat',         2.0,  1.01);
 SELECT drift_test.add_run(21, 'P1', 'shifted',      2.0,  1.0);
 SELECT drift_test.add_run(21, 'P1', 'young',        2.0,  1.0);
+SELECT drift_test.add_run(21, 'P1', 'tiny',         0.070, 0.072,
+                          trial_noise => 0.005, quantum => 0.001);
+SELECT drift_test.add_run(21, 'P1', 'tight',        1.98, 0.6, trial_noise => 0.002);
+SELECT drift_test.add_run(21, 'P1', 'tight_regressed', 2.0, 0.64, trial_noise => 0.002);
 
 -- Day 22: the same box after a kernel upgrade (profile P3), timings unchanged.
 SELECT drift_test.add_run(22, 'P3', s, 2.0, 1.25)
@@ -210,6 +236,9 @@ SELECT drift_test.expect('+20% inside a wide night-to-night spread is ok','jumpy
 SELECT drift_test.expect('identical history still gives a finite threshold','flat',         'ok');
 SELECT drift_test.expect('only the recent window forms the baseline',       'shifted',      'ok');
 SELECT drift_test.expect('too few runs means the baseline is building',     'young',        'baseline');
+SELECT drift_test.expect('one clock step on a sub-0.1 ms scenario is ok',  'tiny',         'ok');
+SELECT drift_test.expect('a 1% change on a tight 5-run baseline is ok',    'tight',        'ok');
+SELECT drift_test.expect('a 6% slowdown on a tight baseline is flagged',   'tight_regressed', 'regression');
 SELECT drift_test.expect('a new profile starts a new baseline, no alarm',   'regressed',    'baseline',
                          drift_test.today() + interval '1 day');
 
@@ -243,7 +272,13 @@ BEGIN
     END IF;
     RAISE NOTICE 'ok    the jsonb_delta arm''s change is reported in percent';
 
-    IF (SELECT count(*) FROM bench_drift.compare(drift_test.today())) <> 12 THEN
+    c := drift_test.verdict_of(drift_test.today(), 'tiny');
+    IF NOT (c.sigma > 0 AND abs(c.z) < 'Infinity'::float8) THEN
+        RAISE EXCEPTION 'FAIL clock floor: tiny has sigma % and z %', c.sigma, c.z;
+    END IF;
+    RAISE NOTICE 'ok    the clock''s resolution floors sigma when trials have no spread';
+
+    IF (SELECT count(*) FROM bench_drift.compare(drift_test.today())) <> 15 THEN
         RAISE EXCEPTION 'FAIL coverage: expected one row per scenario of the run';
     END IF;
     RAISE NOTICE 'ok    one row per scenario of the run under test';
