@@ -28,6 +28,13 @@
 --
 -- so a scenario that is noisy from night to night is judged by its own spread,
 -- and a history that happens to be perfectly flat still has a finite threshold.
+-- Each arm's standard error is also floored at one clock step relative to its
+-- median: arms of a few dozen microseconds round every trial to the same value.
+--
+-- A few nights can agree by chance far more closely than nights usually do, and
+-- then a sub-percent change clears k sigmas. So a verdict also needs the ratio
+-- to have moved by more than min_effect (in log units: 0.03 is about 3%), a
+-- change smaller than any the box can be trusted to resolve from night to night.
 --
 -- Load the history with \copy (columns in table order, CSV with header), then:
 --   SELECT * FROM bench_drift.compare('<run_at of the run under test>');
@@ -89,11 +96,22 @@ AS $$
       FROM unnest(vals) v, m;
 $$;
 
--- Robust standard error of ln(median) for one arm's raw trials.
+-- The step of the clock behind every trial: bench.trial times with
+-- clock_timestamp(), whose resolution is one microsecond.
+CREATE FUNCTION bench_drift.clock_resolution_ms() RETURNS double precision
+LANGUAGE sql IMMUTABLE
+AS $$ SELECT 0.001::double precision $$;
+
+-- Robust standard error of ln(median) for one arm's raw trials, never below
+-- one clock step relative to the median: trials that all round to the same
+-- value have no spread to measure, but their median is still only known to
+-- within a step.
 CREATE FUNCTION bench_drift.median_log_se(trials double precision[]) RETURNS double precision
 LANGUAGE sql IMMUTABLE
 AS $$
-    SELECT 1.4826 * bench_drift.mad(array_agg(ln(t))) * 1.2533 / sqrt(count(*))
+    SELECT greatest(1.4826 * bench_drift.mad(array_agg(ln(t))) * 1.2533 / sqrt(count(*)),
+                    bench_drift.clock_resolution_ms()
+                        / percentile_cont(0.5) WITHIN GROUP (ORDER BY t))
       FROM unnest(trials) t
      WHERE t > 0;
 $$;
@@ -110,7 +128,8 @@ CREATE FUNCTION bench_drift.compare(
     run_at      timestamptz,
     window_runs int              DEFAULT 10,
     min_runs    int              DEFAULT 5,
-    k           double precision DEFAULT 4.0
+    k           double precision DEFAULT 4.0,
+    min_effect  double precision DEFAULT 0.03
 ) RETURNS SETOF bench_drift.comparison
 LANGUAGE sql STABLE
 AS $$
@@ -164,8 +183,10 @@ AS $$
            CASE
                WHEN NOT j.outputs_match OR j.r IS NULL THEN 'unverified'
                WHEN j.runs < compare.min_runs          THEN 'baseline'
-               WHEN j.z < -compare.k                   THEN 'regression'
-               WHEN j.z >  compare.k                   THEN 'improvement'
+               WHEN j.z < -compare.k AND j.r - j.centre < -compare.min_effect
+                                                       THEN 'regression'
+               WHEN j.z >  compare.k AND j.r - j.centre >  compare.min_effect
+                                                       THEN 'improvement'
                ELSE                                         'ok'
            END,
            j.runs,
