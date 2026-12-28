@@ -547,7 +547,8 @@ SELECT jsonb_delta_set_path(
 | `array_delete` | `path`, `match_key`, `match_value` | Remove the first matching element |
 | `array_insert` | `path`, `value`, `sort_key` and `sort_order` optional | Insert, in order if `sort_key` is given, else at the end |
 
-`path` is a string (`"author.stats"`, `"items[0].id"`) or an array of segments (`["items", 0, "id"]`). Without a path, `merge` and `deep_merge` apply to the whole document. Numbers match by value: `1` matches `1.0`.
+`path` is a string (`"author.stats"`, `"items[0].id"`) or an array of segments (`["items", 0, "id"]`).
+Without a path, `merge` and `deep_merge` apply to the whole document. Numbers match by value: `1` matches `1.0`.
 
 **Errors**: a malformed operation raises an error naming its position, counted from 0. A changeset may hold 10,000 operations; see also [Memory per Call](#memory-per-call).
 
