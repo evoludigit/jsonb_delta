@@ -19,9 +19,20 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   that cannot be converted raises an error (#52).
 - `jsonb_array_update_where_batch` refuses a scalar `updates_array` instead of
   returning the document unchanged.
+- `statement_timeout` and `pg_cancel_backend` now stop every function that walks
+  a document. Before, a call ran to its end whatever the timeout.
+- Release tarballs load on systems as old as Debian 12. Those of 0.4.1 need glibc
+  2.39.
 
 ### Changed
 
+- `jsonb_array_update_where_batch` looks updates up by key instead of scanning
+  them for each element: 4,000 updates on 20,000 elements take 0.05 s instead of
+  11 s.
+- One call may add at most 100,000 nulls to reach indexes beyond the end of
+  arrays, and the copies `array_update_all` makes are limited to the largest
+  size a document can have. A few hundred bytes of changeset could use hundreds
+  of megabytes.
 - `increment` in `jsonb_apply_changeset` adds exactly, as `numeric` does:
   `0.1 + 0.2` is `0.3`, and a sum beyond `bigint` is stored instead of raising
   `integer overflow`. A sum `numeric` cannot hold raises an error.

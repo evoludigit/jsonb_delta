@@ -22,10 +22,10 @@ use pgrx::JsonB;
 use serde_json::{Map, Value};
 
 use crate::array_ops::{find_insertion_point, validate_match_key};
-use crate::depth::{validate_array_index, MAX_JSONB_ARRAY_SIZE};
+use crate::depth::{min_stored_size, Allowance};
 use crate::find_element_by_match;
 use crate::number::{add_numbers, values_equal};
-use crate::path::{parse_path, set_path, PathSegment};
+use crate::path::{ensure_array_capacity, parse_path, set_path_within, PathSegment};
 use crate::{validate_depth, value_type_name, MAX_JSONB_DEPTH};
 
 /// Maximum number of operations accepted in a single changeset (`DoS` guard: bounds the
@@ -73,40 +73,60 @@ const MAX_PATH_SEGMENTS: usize = MAX_JSONB_DEPTH;
 /// Returns `Err` on a malformed op, an invalid path, an over-limit path/index, or a
 /// value exceeding the depth cap.
 pub fn apply_changeset(doc: &mut Value, ops: &[Value]) -> Result<(), String> {
+    let mut allowance = Allowance::new();
     for (i, op) in ops.iter().enumerate() {
-        let Some(op_obj) = op.as_object() else {
-            return Err(format!(
-                "changeset op #{i} must be an object, got: {}",
-                value_type_name(op)
-            ));
-        };
-        let Some(kind) = op_obj.get("op").and_then(Value::as_str) else {
-            return Err(format!(
-                "changeset op #{i} is missing a string \"op\" field"
-            ));
-        };
-
-        match kind {
-            "set" => apply_set(doc, op_obj, i)?,
-            "remove" => apply_remove(doc, op_obj, i)?,
-            "merge" => apply_merge(doc, op_obj, i, MergeKind::Shallow)?,
-            "deep_merge" => apply_merge(doc, op_obj, i, MergeKind::Deep)?,
-            "increment" => apply_increment(doc, op_obj, i)?,
-            "array_update" => apply_array_update(doc, op_obj, i, MatchScope::First)?,
-            "array_update_all" => apply_array_update(doc, op_obj, i, MatchScope::All)?,
-            "array_replace" => apply_array_replace(doc, op_obj, i)?,
-            "array_upsert" => apply_array_upsert(doc, op_obj, i)?,
-            "array_delete" => apply_array_delete(doc, op_obj, i)?,
-            "array_insert" => apply_array_insert(doc, op_obj, i)?,
-            other => return Err(format!("changeset op #{i} has unknown op type: {other}")),
-        }
+        apply_op(doc, op, i, &mut allowance)?;
     }
     Ok(())
 }
 
+/// Apply operation number `i` of a changeset. All operations of one changeset
+/// share one `allowance`.
+///
+/// # Errors
+/// As [`apply_changeset`].
+pub(crate) fn apply_op(
+    doc: &mut Value,
+    op: &Value,
+    i: usize,
+    allowance: &mut Allowance,
+) -> Result<(), String> {
+    let Some(op_obj) = op.as_object() else {
+        return Err(format!(
+            "changeset op #{i} must be an object, got: {}",
+            value_type_name(op)
+        ));
+    };
+    let Some(kind) = op_obj.get("op").and_then(Value::as_str) else {
+        return Err(format!(
+            "changeset op #{i} is missing a string \"op\" field"
+        ));
+    };
+
+    match kind {
+        "set" => apply_set(doc, op_obj, i, allowance),
+        "remove" => apply_remove(doc, op_obj, i),
+        "merge" => apply_merge(doc, op_obj, i, MergeKind::Shallow, allowance),
+        "deep_merge" => apply_merge(doc, op_obj, i, MergeKind::Deep, allowance),
+        "increment" => apply_increment(doc, op_obj, i, allowance),
+        "array_update" => apply_array_update(doc, op_obj, i, MatchScope::First, allowance),
+        "array_update_all" => apply_array_update(doc, op_obj, i, MatchScope::All, allowance),
+        "array_replace" => apply_array_replace(doc, op_obj, i),
+        "array_upsert" => apply_array_upsert(doc, op_obj, i, allowance),
+        "array_delete" => apply_array_delete(doc, op_obj, i),
+        "array_insert" => apply_array_insert(doc, op_obj, i, allowance),
+        other => Err(format!("changeset op #{i} has unknown op type: {other}")),
+    }
+}
+
 // ---- op implementations -----------------------------------------------------------------
 
-fn apply_set(doc: &mut Value, op: &Map<String, Value>, i: usize) -> Result<(), String> {
+fn apply_set(
+    doc: &mut Value,
+    op: &Map<String, Value>,
+    i: usize,
+    allowance: &mut Allowance,
+) -> Result<(), String> {
     let segments = resolve_path(op, i)?;
     let value = require_value(op, i)?;
     validate_depth(value, MAX_JSONB_DEPTH)?;
@@ -114,7 +134,8 @@ fn apply_set(doc: &mut Value, op: &Map<String, Value>, i: usize) -> Result<(), S
         *doc = value.clone();
         Ok(())
     } else {
-        set_path(doc, &segments, value.clone())
+        set_path_within(doc, &segments, value.clone(), allowance)
+            .map_err(|e| format!("changeset op #{i}: {e}"))
     }
 }
 
@@ -137,6 +158,7 @@ fn apply_merge(
     op: &Map<String, Value>,
     i: usize,
     kind: MergeKind,
+    allowance: &mut Allowance,
 ) -> Result<(), String> {
     let segments = resolve_path(op, i)?;
     let value = require_value(op, i)?;
@@ -148,7 +170,7 @@ fn apply_merge(
         ));
     }
     // Navigate to (creating) the target object at path, then merge.
-    let target = navigate_create_mut(doc, &segments)?;
+    let target = navigate_create_mut(doc, &segments, i, allowance)?;
     if !target.is_object() {
         *target = Value::Object(Map::new());
     }
@@ -195,7 +217,12 @@ fn apply_remove(doc: &mut Value, op: &Map<String, Value>, i: usize) -> Result<()
     Ok(())
 }
 
-fn apply_increment(doc: &mut Value, op: &Map<String, Value>, i: usize) -> Result<(), String> {
+fn apply_increment(
+    doc: &mut Value,
+    op: &Map<String, Value>,
+    i: usize,
+    allowance: &mut Allowance,
+) -> Result<(), String> {
     let segments = resolve_path(op, i)?;
     let Some(by) = op.get("by") else {
         return Err(format!(
@@ -208,7 +235,7 @@ fn apply_increment(doc: &mut Value, op: &Map<String, Value>, i: usize) -> Result
             value_type_name(by)
         ));
     };
-    let target = navigate_create_mut(doc, &segments)?;
+    let target = navigate_create_mut(doc, &segments, i, allowance)?;
 
     let sum = match &*target {
         // Absent counter starts at 0, so 0 + by == by.
@@ -246,7 +273,12 @@ fn apply_array_replace(doc: &mut Value, op: &Map<String, Value>, i: usize) -> Re
     Ok(())
 }
 
-fn apply_array_upsert(doc: &mut Value, op: &Map<String, Value>, i: usize) -> Result<(), String> {
+fn apply_array_upsert(
+    doc: &mut Value,
+    op: &Map<String, Value>,
+    i: usize,
+    allowance: &mut Allowance,
+) -> Result<(), String> {
     let segments = resolve_path(op, i)?;
     let match_key = require_match_key(op, i)?;
     let match_value = require_match_value(op, i)?;
@@ -260,7 +292,7 @@ fn apply_array_upsert(doc: &mut Value, op: &Map<String, Value>, i: usize) -> Res
     };
 
     // Upsert creates the array if it does not exist yet.
-    let node = navigate_create_mut(doc, &segments)?;
+    let node = navigate_create_mut(doc, &segments, i, allowance)?;
     if node.is_null() {
         *node = Value::Array(Vec::new());
     }
@@ -289,6 +321,7 @@ fn apply_array_update(
     op: &Map<String, Value>,
     i: usize,
     scope: MatchScope,
+    allowance: &mut Allowance,
 ) -> Result<(), String> {
     let segments = resolve_path(op, i)?;
     let match_key = require_match_key(op, i)?;
@@ -317,11 +350,17 @@ fn apply_array_update(
             }
         }
         MatchScope::All => {
+            let copy_size = min_stored_size(value);
             for elem in items.iter_mut() {
                 if elem
                     .get(match_key)
                     .is_some_and(|v| values_equal(v, match_value))
                 {
+                    allowance.copy(copy_size).ok_or_else(|| {
+                        format!(
+                            "changeset op #{i} (array_update_all): copies of \"value\" exceed the maximum jsonb size"
+                        )
+                    })?;
                     merge_into_element(elem, updates);
                 }
             }
@@ -371,14 +410,19 @@ fn apply_array_delete(doc: &mut Value, op: &Map<String, Value>, i: usize) -> Res
     Ok(())
 }
 
-fn apply_array_insert(doc: &mut Value, op: &Map<String, Value>, i: usize) -> Result<(), String> {
+fn apply_array_insert(
+    doc: &mut Value,
+    op: &Map<String, Value>,
+    i: usize,
+    allowance: &mut Allowance,
+) -> Result<(), String> {
     let segments = resolve_path(op, i)?;
     let value = require_value(op, i)?;
     validate_depth(value, MAX_JSONB_DEPTH)?;
     let element = value.clone();
 
     // Create the array (and any intermediates) if absent.
-    let node = navigate_create_mut(doc, &segments)?;
+    let node = navigate_create_mut(doc, &segments, i, allowance)?;
     if !node.is_array() {
         if node.is_null() {
             *node = Value::Array(Vec::new());
@@ -459,6 +503,8 @@ fn resolve_path(op: &Map<String, Value>, i: usize) -> Result<Vec<PathSegment>, S
 fn navigate_create_mut<'a>(
     mut current: &'a mut Value,
     segments: &[PathSegment],
+    i: usize,
+    allowance: &mut Allowance,
 ) -> Result<&'a mut Value, String> {
     for segment in segments {
         match segment {
@@ -473,14 +519,12 @@ fn navigate_create_mut<'a>(
                     .or_insert(Value::Null);
             }
             PathSegment::Index(idx) => {
-                validate_array_index(*idx, MAX_JSONB_ARRAY_SIZE)?;
                 if !current.is_array() {
                     *current = Value::Array(Vec::new());
                 }
                 let arr = current.as_array_mut().unwrap();
-                while arr.len() <= *idx {
-                    arr.push(Value::Null);
-                }
+                ensure_array_capacity(arr, *idx, allowance)
+                    .map_err(|e| format!("changeset op #{i}: {e}"))?;
                 current = &mut arr[*idx];
             }
         }

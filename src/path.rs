@@ -5,7 +5,7 @@
 
 use serde_json::Value;
 
-use crate::depth::{validate_array_index, MAX_JSONB_ARRAY_SIZE};
+use crate::depth::{validate_array_index, Allowance, MAX_JSONB_ARRAY_SIZE};
 
 /// Maximum allowed length (in bytes) for a single key segment in a path.
 const MAX_KEY_LENGTH: usize = 256;
@@ -161,9 +161,15 @@ pub fn navigate_path<'a>(json: &'a Value, path: &[PathSegment]) -> Option<&'a Va
 
 /// Extend `arr` to hold at least `idx + 1` elements, padding with `Value::Null`.
 ///
-/// Returns `Err` if `idx` exceeds [`MAX_JSONB_ARRAY_SIZE`].
-fn ensure_array_capacity(arr: &mut Vec<Value>, idx: usize) -> Result<(), String> {
+/// Returns `Err` if `idx` exceeds [`MAX_JSONB_ARRAY_SIZE`], or if the call has
+/// used up its `allowance` for padding.
+pub(crate) fn ensure_array_capacity(
+    arr: &mut Vec<Value>,
+    idx: usize,
+    allowance: &mut Allowance,
+) -> Result<(), String> {
     validate_array_index(idx, MAX_JSONB_ARRAY_SIZE)?;
+    allowance.pad(idx.saturating_sub(arr.len()))?;
     while arr.len() <= idx {
         arr.push(Value::Null);
     }
@@ -177,7 +183,8 @@ fn ensure_array_capacity(arr: &mut Vec<Value>, idx: usize) -> Result<(), String>
 ///
 /// # Errors
 ///
-/// Returns an error if the path is empty.
+/// Returns an error if the path is empty, if an index is too large, or if
+/// reaching the path would pad arrays with too many nulls.
 ///
 /// # Panics
 ///
@@ -195,6 +202,16 @@ fn ensure_array_capacity(arr: &mut Vec<Value>, idx: usize) -> Result<(), String>
 /// assert_eq!(data, json!({"user": {"profile": {"name": "Alice"}}}));
 /// ```
 pub fn set_path(json: &mut Value, path: &[PathSegment], value: Value) -> Result<(), String> {
+    set_path_within(json, path, value, &mut Allowance::new())
+}
+
+/// [`set_path`], drawing on an `allowance` shared by several operations.
+pub(crate) fn set_path_within(
+    json: &mut Value,
+    path: &[PathSegment],
+    value: Value,
+    allowance: &mut Allowance,
+) -> Result<(), String> {
     if path.is_empty() {
         return Err("Cannot set empty path".into());
     }
@@ -220,7 +237,7 @@ pub fn set_path(json: &mut Value, path: &[PathSegment], value: Value) -> Result<
                     *current = Value::Array(Vec::new());
                 }
                 let arr = current.as_array_mut().unwrap();
-                ensure_array_capacity(arr, *idx)?;
+                ensure_array_capacity(arr, *idx, allowance)?;
                 current = &mut arr[*idx];
             }
         }
@@ -240,7 +257,7 @@ pub fn set_path(json: &mut Value, path: &[PathSegment], value: Value) -> Result<
                 *current = Value::Array(Vec::new());
             }
             let arr = current.as_array_mut().unwrap();
-            ensure_array_capacity(arr, *idx)?;
+            ensure_array_capacity(arr, *idx, allowance)?;
             arr[*idx] = value;
         }
     }

@@ -30,6 +30,66 @@ pub fn validate_array_index(idx: usize, max: usize) -> Result<(), String> {
     }
 }
 
+/// Null elements one call may add to reach array indexes beyond the end.
+pub const MAX_PADDING: usize = MAX_JSONB_ARRAY_SIZE;
+
+/// The largest jsonb container `PostgreSQL` can store (`JENTRY_OFFLENMASK`).
+const MAX_JSONB_BYTES: usize = 0x0FFF_FFFF;
+
+/// What one call may still allocate beyond what its arguments already hold.
+///
+/// A short path such as `a[99999]` creates many elements, and one value can be
+/// copied into every element of an array, so neither is bounded by the size of
+/// the input.
+pub struct Allowance {
+    padding: usize,
+    copied_bytes: usize,
+}
+
+impl Allowance {
+    pub const fn new() -> Self {
+        Self {
+            padding: MAX_PADDING,
+            copied_bytes: MAX_JSONB_BYTES,
+        }
+    }
+
+    /// Account for `count` null elements about to be added.
+    ///
+    /// # Errors
+    /// Returns an error string once the call has added too many.
+    pub fn pad(&mut self, count: usize) -> Result<(), String> {
+        self.padding = self.padding.checked_sub(count).ok_or_else(|| {
+            format!("arrays would be padded with more than {MAX_PADDING} nulls in one call")
+        })?;
+        Ok(())
+    }
+
+    /// Account for a copy of `bytes` bytes. `None` once the copies made could not
+    /// be stored in one document.
+    pub fn copy(&mut self, bytes: usize) -> Option<()> {
+        self.copied_bytes = self.copied_bytes.checked_sub(bytes)?;
+        Some(())
+    }
+}
+
+/// A lower bound for the bytes `val` takes in a stored document.
+pub fn min_stored_size(val: &Value) -> usize {
+    const ENTRY: usize = 4;
+    ENTRY
+        + match val {
+            Value::Null | Value::Bool(_) => 0,
+            // `numeric` packs four digits into two bytes.
+            Value::Number(n) => n.as_str().len() / 2,
+            Value::String(s) => s.len(),
+            Value::Array(items) => items.iter().map(min_stored_size).sum(),
+            Value::Object(map) => map
+                .iter()
+                .map(|(key, v)| ENTRY + key.len() + min_stored_size(v))
+                .sum(),
+        }
+}
+
 /// Validate that a JSONB value does not exceed maximum nesting depth
 ///
 /// Recursively traverses the JSONB structure counting nesting levels.

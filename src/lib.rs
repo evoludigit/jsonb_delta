@@ -69,6 +69,10 @@ mod contract;
 #[cfg(test)]
 mod property_tests;
 
+// Cancellation and memory limits of the exported SQL functions.
+#[cfg(any(test, feature = "pg_test"))]
+mod resource_limits;
+
 // Properties of the exported SQL functions, checked inside PostgreSQL.
 #[cfg(any(test, feature = "pg_test"))]
 mod sql_properties;
