@@ -5,6 +5,7 @@ on:
     branches: [main]
   pull_request:
     branches: [main]
+  workflow_call:  # run by release.yml before it publishes
 
 env:
   CARGO_TERM_COLOR: always
@@ -279,6 +280,9 @@ jobs:
 
       - name: Test the property test runner
         run: ./test/scripts/run_property_tests_test.sh
+
+      - name: Test the release version check
+        run: ./test/scripts/check_release_version_test.sh
 
       - name: Run property tests
         run: |
