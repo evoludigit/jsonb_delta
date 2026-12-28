@@ -231,7 +231,6 @@ For procurement and security teams:
 ### Questions?
 
 - **Email**: <security@evolution-digitale.fr>
-- **GitHub Discussions**: [jsonb_delta Discussions](https://github.com/evoludigit/jsonb_delta/discussions)
 - **Documentation**: See `docs/` directory
 
 ---

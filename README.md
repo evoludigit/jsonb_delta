@@ -3,16 +3,12 @@
 Efficient JSONB delta and patch operations for PostgreSQL
 
 <!-- CI/CD Status Badges -->
-[![Tests](https://github.com/evoludigit/jsonb_delta/actions/workflows/test.yml/badge.svg)](https://github.com/evoludigit/jsonb_delta/actions/workflows/test.yml)
-[![Lint](https://github.com/evoludigit/jsonb_delta/actions/workflows/lint.yml/badge.svg)](https://github.com/evoludigit/jsonb_delta/actions/workflows/lint.yml)
-[![Security](https://github.com/evoludigit/jsonb_delta/actions/workflows/security-compliance.yml/badge.svg)](https://github.com/evoludigit/jsonb_delta/actions/workflows/security-compliance.yml)
-[![Benchmark](https://github.com/evoludigit/jsonb_delta/actions/workflows/benchmark.yml/badge.svg)](https://github.com/evoludigit/jsonb_delta/actions/workflows/benchmark.yml)
+[![CI](https://github.com/evoludigit/jsonb_delta/actions/workflows/ci.yml/badge.svg)](https://github.com/evoludigit/jsonb_delta/actions/workflows/ci.yml)
 
 <!-- Project Info Badges -->
 [![PostgreSQL](https://img.shields.io/badge/PostgreSQL-15--19-blue.svg)](https://www.postgresql.org/)
-[![Rust](https://img.shields.io/badge/Rust-1.70+-orange.svg)](https://www.rust-lang.org/)
+[![Rust](https://img.shields.io/badge/Rust-1.99.1+-orange.svg)](https://www.rust-lang.org/)
 [![License](https://img.shields.io/badge/License-PostgreSQL-blue.svg)](LICENSE)
-[![Version](https://img.shields.io/badge/version-0.1.0-green)](changelog.md)
 [![Release](https://img.shields.io/github/v/release/evoludigit/jsonb_delta)](https://github.com/evoludigit/jsonb_delta/releases)
 
 A PostgreSQL extension providing fast, targeted update primitives for JSONB documents, enabling merge, nested patch, and array manipulation operations that go beyond the capabilities of built-in functions.
@@ -486,7 +482,6 @@ Array Size: 1000 elements
 - **[API Reference](docs/API.md)** - Complete function reference with examples
 - **[Performance Benchmarks](docs/PERFORMANCE.md)** - Detailed benchmarks and methodology
 - **[Architecture](docs/ARCHITECTURE.md)** - Design decisions and technical details
-- **[Rust API Docs](https://docs.rs/jsonb_delta)** - Generated from source code (coming soon)
 
 ---
 
@@ -511,7 +506,7 @@ Optimize materialized view maintenance with surgical JSONB updates.
 ## Requirements
 
 - PostgreSQL 15–19 (see [COMPATIBILITY.md](docs/COMPATIBILITY.md))
-- Rust 1.70+ (for building from source)
+- Rust 1.99.1+ (for building from source)
 - pgrx 0.20.1
 
 ---
@@ -535,7 +530,7 @@ cargo fmt
 cargo clippy --all-targets --all-features -- -D warnings
 ```
 
-**See**: [development.md](development.md) for detailed development guide
+**See**: [docs/development.md](docs/development.md) for detailed development guide
 
 ---
 
@@ -543,7 +538,7 @@ cargo clippy --all-targets --all-features -- -D warnings
 
 Contributions welcome! Please see:
 
-- **[Contributing Guide](contributing.md)** - Development workflow, code standards
+- **[Contributing Guide](CONTRIBUTING.md)** - Development workflow, code standards
 - **[Testing Guide](TESTING.md)** - How to run tests (why `cargo test` doesn't work)
 
 ---
@@ -556,7 +551,7 @@ This project is licensed under the **PostgreSQL License** - see [LICENSE](LICENS
 
 ## Changelog
 
-See [CHANGELOG.md](changelog.md) for version history.
+See [CHANGELOG.md](CHANGELOG.md) for version history.
 
 **Latest**: v0.1.0 - Initial release with complete JSONB CRUD operations
 

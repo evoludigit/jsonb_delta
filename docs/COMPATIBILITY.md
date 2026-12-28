@@ -147,7 +147,6 @@ psql -d test_db -f test/benchmark_comparison.sql
 - **Documentation**: [docs/README.md](../docs/README.md)
 - **API Reference**: [docs/API.md](../docs/API.md)
 - **Issues**: [GitHub Issues](https://github.com/evoludigit/jsonb_delta/issues)
-- **Discussions**: [GitHub Discussions](https://github.com/evoludigit/jsonb_delta/discussions)
 
 ## Version Policy
 

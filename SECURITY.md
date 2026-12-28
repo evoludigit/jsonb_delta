@@ -253,7 +253,6 @@ No CVEs have been reported for jsonb_delta as of 2025-12-13.
 - libxslt heap use-after-free (no XSLT processing)
 
 **Security Controls**:
-- ✅ **Automated scanning** in CI/CD pipeline
 - ✅ **Suppression documentation** in `.trivyignore` and `docs/SECURITY-SUPPRESSIONS.md`
 - ✅ **Regular reviews** (quarterly for false positives, monthly for accepted risks)
 - ✅ **Compliance alignment** (NIST, FedRAMP, NIS2, GDPR, ISO 27001, SOC 2)
@@ -292,7 +291,7 @@ jsonb_delta monitors security advisories for:
 
 We use:
 - **Dependabot** for automated dependency updates
-- **cargo audit** in CI/CD for vulnerability scanning
+- **cargo deny** in CI/CD for vulnerability scanning
 - **Locked dependencies** (Cargo.lock) for reproducible builds
 
 ## Compliance
@@ -423,7 +422,6 @@ Currently no vulnerabilities reported. Be the first!
 
 For security questions that aren't vulnerabilities:
 
-- **GitHub Discussions**: [jsonb_delta Discussions](https://github.com/evoludigit/jsonb_delta/discussions)
 - **Email**: <security@evolution-digitale.fr>
 - **Documentation**: See `docs/troubleshooting.md`
 

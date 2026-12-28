@@ -297,7 +297,7 @@ Run the same checks as GitHub Actions:
 ```bash
 # Quick checks
 cargo fmt --check
-cargo clippy --all-targets --all-features -- -D warnings
+cargo clippy --all-targets -- -D warnings
 cargo build --release
 
 # Full test matrix (requires all PostgreSQL versions)

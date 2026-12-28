@@ -261,11 +261,11 @@ echo "3. Run: cat $RESULTS_DIR/e2e_cascade_day2.txt"
 echo "4. Make decision: PROCEED / PIVOT / CONDITIONAL"
 echo ""
 
-if [ ${SPEEDUP_STATUS:-1} -eq 0 ]; then
+if [ "${SPEEDUP_STATUS:-1}" -eq 0 ]; then
     success "POC shows promising results (>2x speedup achieved)"
     echo ""
     echo "Recommendation: PROCEED with full implementation"
-elif [ ${SPEEDUP_STATUS:-1} -eq 1 ]; then
+elif [ "${SPEEDUP_STATUS:-1}" -eq 1 ]; then
     warn "POC shows mixed results (<2x speedup)"
     echo ""
     echo "Recommendation: Review results carefully, consider CONDITIONAL approach"

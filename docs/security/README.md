@@ -17,7 +17,7 @@ What is in place:
   assertions and memory-context checks.
 - **Differential testing**: results are compared with native SQL and with an independent
   safe-Rust implementation of the same functions.
-- **Dependencies**: `cargo audit` on every pull request.
+- **Dependencies**: `cargo deny` checks advisories, licenses and sources on every pull request, and advisories weekly.
 - **Releases**: each release carries an SBOM signed with Cosign.
 - **Bug Bounty**: Informal program ($50-$500 rewards)
 
@@ -102,4 +102,3 @@ jsonb_delta complies with:
 
 - **Security issues**: [GitHub Security Advisories](https://github.com/evoludigit/jsonb_delta/security/advisories/new)
 - **Questions**: <security@evolution-digitale.fr>
-- **Discussions**: [GitHub Discussions](https://github.com/evoludigit/jsonb_delta/discussions)
