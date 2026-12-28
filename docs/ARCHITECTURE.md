@@ -17,13 +17,10 @@ Core entry point with pgrx integration:
 - pgrx FFI magic and test setup
 - Utility functions: `jsonb_extract_id`, `jsonb_array_contains_id`
 
-### `src/search.rs` (200 lines)
+### `src/number.rs`
 
-Optimized search algorithms:
-
-- `find_by_int_id_optimized()`: SIMD-friendly integer ID matching with loop unrolling
-- `find_by_int_id_scalar()`: Fallback for small arrays
-- Performance: ~100ns/element for integer lookups
+Exact decimal comparison and addition for `jsonb_apply_changeset`, by value as PostgreSQL's
+`numeric` does.
 
 ### `src/merge.rs` (400 lines)
 
@@ -56,9 +53,10 @@ Security validation:
 
 ```text
 lib.rs (re-exports)
-├── search.rs (no deps)
-├── merge.rs (uses search)
-├── array_ops.rs (uses search)
+├── number.rs (no deps)
+├── merge.rs
+├── array_ops.rs (uses number)
+├── changeset.rs (uses number, array_ops)
 └── depth.rs (no deps)
 ```
 

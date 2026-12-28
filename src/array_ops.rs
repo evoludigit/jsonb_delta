@@ -561,16 +561,8 @@ pub fn compare_values(a: &Value, b: &Value) -> std::cmp::Ordering {
     use std::cmp::Ordering;
 
     match (a, b) {
-        // Numbers - try exact integer comparison first for precision
         (Value::Number(a_num), Value::Number(b_num)) => {
-            if let (Some(a_int), Some(b_int)) = (a_num.as_i64(), b_num.as_i64()) {
-                a_int.cmp(&b_int)
-            } else {
-                // Fall back to float comparison for non-integers
-                let a_f64 = a_num.as_f64().unwrap_or(0.0);
-                let b_f64 = b_num.as_f64().unwrap_or(0.0);
-                a_f64.partial_cmp(&b_f64).unwrap_or(Ordering::Equal)
-            }
+            crate::number::compare_numbers(a_num, b_num)
         }
         // Strings (includes timestamps)
         (Value::String(a_str), Value::String(b_str)) => a_str.cmp(b_str),

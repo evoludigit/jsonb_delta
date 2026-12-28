@@ -158,6 +158,46 @@ unsafe impl pgrx::callconv::BoxRet for RawJsonb {
     }
 }
 
+/// A `text` result whose bytes are already in the database encoding.
+///
+/// Returning a Rust `String` would store its UTF-8 bytes as they are, which is
+/// wrong in a database with another encoding.
+struct ServerText(*mut pg_sys::text);
+
+impl ServerText {
+    /// Copy `bytes`, which must be valid in the database encoding, into a `text`.
+    fn new(bytes: &[u8]) -> Self {
+        let len = i32::try_from(bytes.len()).unwrap_or_else(|_| error!("text is too long"));
+        // Reason: `bytes` is a live slice of `len` bytes, and is copied.
+        Self(unsafe { pg_sys::cstring_to_text_with_len(bytes.as_ptr().cast(), len) })
+    }
+}
+
+impl IntoDatum for ServerText {
+    fn into_datum(self) -> Option<pg_sys::Datum> {
+        Some(pg_sys::Datum::from(self.0))
+    }
+
+    fn type_oid() -> pg_sys::Oid {
+        pg_sys::TEXTOID
+    }
+}
+
+impl_sql_translatable!(ServerText, "TEXT");
+
+// Reason: the datum handed over is the `text` built in `new`, as declared to SQL.
+unsafe impl pgrx::callconv::BoxRet for ServerText {
+    unsafe fn box_into<'fcx>(
+        self,
+        fcinfo: &mut pgrx::callconv::FcInfo<'fcx>,
+    ) -> pgrx::datum::Datum<'fcx> {
+        match self.into_datum() {
+            Some(datum) => unsafe { fcinfo.return_raw_datum(datum) },
+            None => fcinfo.return_null(),
+        }
+    }
+}
+
 /// PostgreSQL's in-progress jsonb construction state, behind one interface for
 /// every supported major version.
 ///
@@ -771,7 +811,9 @@ fn jsonb_array_update_where_batch(
             Some(Err(_)) => error!("Path '{}' does not point to an array", array_path),
             Some(Ok(())) => {}
         }
-        if (*updates_array.container()).header & pg_sys::JB_FARRAY == 0 {
+        // A top-level scalar is stored as an array too, flagged as a scalar.
+        let header = (*updates_array.container()).header;
+        if header & pg_sys::JB_FARRAY == 0 || header & pg_sys::JB_FSCALAR != 0 {
             error!("updates_array must be a JSONB array");
         }
 
@@ -2211,15 +2253,88 @@ fn jsonb_array_update_multi_row(
 // through a text form nothing needs.
 //
 // This replaces the input half with a direct binary -> Value walk and reuses the
-// existing op logic unchanged. Numbers go through their canonical text so the
-// integer-vs-float choice and the f64 rounding match serde_json's parser exactly
-// -- which matters because serde_json is built without arbitrary_precision, so
-// this path is deliberately as lossy as the serde original (1.50 -> 1.5), not
-// more precise. Being more precise would *diverge* from the function it replaces.
+// existing op logic unchanged. Values the changeset does not touch must come out
+// as they went in, so numbers are carried as their exact decimal text
+// (serde_json's arbitrary_precision) and strings are converted between the
+// database encoding and UTF-8. Anything that cannot be converted raises an error.
 // ---------------------------------------------------------------------------
 
-/// Convert a jsonb value to a `serde_json::Value` exactly as pgrx's `JsonB`
-/// (`jsonb_out` then `serde_json::from_str`) would, but without the text form.
+/// `PG_UTF8` in the type PostgreSQL's conversion functions take.
+// Reason: the constant is 6; a const context has no fallible conversion.
+#[allow(clippy::cast_possible_wrap)]
+const UTF8_ENCODING: std::ffi::c_int = pg_sys::pg_enc::PG_UTF8 as std::ffi::c_int;
+
+/// Whether the database encoding is UTF-8, so that strings need no conversion.
+fn database_is_utf8() -> bool {
+    static IS_UTF8: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    // Reason: takes no arguments and reads a setting that is fixed for the
+    // lifetime of the backend.
+    *IS_UTF8.get_or_init(|| unsafe { pg_sys::GetDatabaseEncoding() } == UTF8_ENCODING)
+}
+
+/// The bytes of a `jbvString`, in the database encoding.
+///
+/// # Safety
+///
+/// `v` must be a `jbvString` whose payload outlives `'a`.
+unsafe fn string_bytes<'a>(v: &pg_sys::JsonbValue) -> &'a [u8] {
+    unsafe {
+        let n = usize::try_from(v.val.string.len).unwrap_or(0);
+        std::slice::from_raw_parts(v.val.string.val.cast::<u8>(), n)
+    }
+}
+
+/// A `jbvString` as a Rust string, converted from the database encoding.
+///
+/// Raises an error for text that has no UTF-8 form.
+///
+/// # Safety
+///
+/// `v` must be a live `jbvString`.
+unsafe fn string_from_jbv(v: &pg_sys::JsonbValue) -> String {
+    unsafe {
+        let bytes = if database_is_utf8() {
+            string_bytes(v)
+        } else {
+            let (from, len) = (v.val.string.val, v.val.string.len);
+            let to = pg_sys::pg_server_to_any(from, len, UTF8_ENCODING);
+            if std::ptr::eq(to, from) {
+                string_bytes(v)
+            } else {
+                std::ffi::CStr::from_ptr(to).to_bytes()
+            }
+        };
+        std::str::from_utf8(bytes)
+            .unwrap_or_else(|e| error!("invalid UTF-8 in jsonb string: {}", e))
+            .to_owned()
+    }
+}
+
+/// A Rust string as a `jbvString`, converted to the database encoding.
+///
+/// Raises an error for characters the database encoding does not have.
+///
+/// # Safety
+///
+/// The returned value borrows `s`, or memory in `CurrentMemoryContext`; both must
+/// outlive its use.
+unsafe fn string_to_jbv(s: &str) -> pg_sys::JsonbValue {
+    let mut jbv = key_value(s);
+    if !s.is_ascii() && !database_is_utf8() {
+        unsafe {
+            let (from, len) = (jbv.val.string.val, jbv.val.string.len);
+            let to = pg_sys::pg_any_to_server(from, len, UTF8_ENCODING);
+            if !std::ptr::eq(to, from) {
+                let converted = std::ffi::CStr::from_ptr(to).to_bytes().len();
+                jbv.val.string.len = i32::try_from(converted).unwrap_or(i32::MAX);
+                jbv.val.string.val = to;
+            }
+        }
+    }
+    jbv
+}
+
+/// Convert a jsonb value to a `serde_json::Value`, exactly.
 ///
 /// # Safety
 ///
@@ -2242,17 +2357,16 @@ unsafe fn value_from_jbv(v: &pg_sys::JsonbValue, depth: usize) -> serde_json::Va
         match v.type_ {
             pg_sys::jbvType::jbvNull => Value::Null,
             pg_sys::jbvType::jbvBool => Value::Bool(v.val.boolean),
-            pg_sys::jbvType::jbvString => {
-                let n = usize::try_from(v.val.string.len).unwrap_or(0);
-                let bytes = std::slice::from_raw_parts(v.val.string.val.cast::<u8>(), n);
-                Value::String(String::from_utf8_lossy(bytes).into_owned())
-            }
+            pg_sys::jbvType::jbvString => Value::String(string_from_jbv(v)),
             pg_sys::jbvType::jbvNumeric => {
-                // The canonical numeric text is what jsonb_out emits, so parsing
-                // it through serde reproduces the exact Number pgrx would build.
+                // The canonical numeric text is what jsonb_out emits, and
+                // arbitrary_precision keeps it as is.
                 pgrx::AnyNumeric::from_datum(pg_sys::Datum::from(v.val.numeric), false)
-                    .and_then(|n| serde_json::from_str::<Value>(&n.to_string()).ok())
-                    .unwrap_or(Value::Null)
+                    .and_then(|n| n.to_string().parse().ok())
+                    .map_or_else(
+                        || error!("jsonb number has no JSON representation"),
+                        Value::Number,
+                    )
             }
             pg_sys::jbvType::jbvBinary => {
                 let c = v.val.binary.data;
@@ -2281,13 +2395,7 @@ unsafe fn value_from_jbv(v: &pg_sys::JsonbValue, depth: usize) -> serde_json::Va
                             break;
                         }
                         pg_sys::JsonbIteratorNext(&raw mut it, &raw mut val, true);
-                        let n = usize::try_from(k.val.string.len).unwrap_or(0);
-                        let key = String::from_utf8_lossy(std::slice::from_raw_parts(
-                            k.val.string.val.cast::<u8>(),
-                            n,
-                        ))
-                        .into_owned();
-                        map.insert(key, value_from_jbv(&val, depth + 1));
+                        map.insert(string_from_jbv(&k), value_from_jbv(&val, depth + 1));
                     }
                     Value::Object(map)
                 }
@@ -2319,16 +2427,14 @@ unsafe fn scalar_to_jbv(v: &serde_json::Value) -> pg_sys::JsonbValue {
                 jbv.val.boolean = *b;
             }
             Value::String(s) => {
-                jbv.type_ = pg_sys::jbvType::jbvString;
-                jbv.val.string.len = i32::try_from(s.len()).unwrap_or(i32::MAX);
-                jbv.val.string.val = s.as_ptr().cast::<std::ffi::c_char>().cast_mut();
+                jbv = string_to_jbv(s);
             }
             Value::Number(n) => {
                 jbv.type_ = pg_sys::jbvType::jbvNumeric;
                 let numeric = pgrx::AnyNumeric::try_from(n.to_string().as_str())
                     .ok()
                     .and_then(pgrx::IntoDatum::into_datum)
-                    .expect("a serde number is valid numeric text");
+                    .unwrap_or_else(|| error!("number is out of range for numeric"));
                 jbv.val.numeric = numeric.cast_mut_ptr();
             }
             // containers are never passed here
@@ -2380,7 +2486,7 @@ unsafe fn push_serde_container(v: &serde_json::Value, state: &mut JsonbBuilder) 
                     std::ptr::null_mut(),
                 );
                 for (k, val) in map {
-                    let mut kjbv = key_value(k);
+                    let mut kjbv = string_to_jbv(k);
                     state.push(pg_sys::JsonbIteratorToken::WJB_KEY, &raw mut kjbv);
                     push_serde_member(val, state, false);
                 }
@@ -2525,17 +2631,16 @@ fn jsonb_array_contains_id(
 
 /// Read a top-level `key` as text, for string and number values.
 ///
-/// Behaviourally identical to `jsonb_extract_id`: anything else -- a boolean, an
-/// object, an array, a missing key, a non-object document -- yields NULL.
+/// Anything else -- a boolean, an object, an array, a missing key, a non-object
+/// document -- yields NULL.
 // Reason: `#[pg_extern]` requires owned arguments, as above.
 #[allow(clippy::needless_pass_by_value)]
 #[pg_extern(immutable, parallel_safe)]
-fn jsonb_extract_id(data: RawJsonb, key: default!(&str, "'id'")) -> Option<String> {
+fn jsonb_extract_id(data: RawJsonb, key: default!(&str, "'id'")) -> Option<ServerText> {
     if !is_object(&data) {
         return None;
     }
-    // Reason: pointers come from detoasted datums; the only allocation is the
-    // returned String, which Rust owns.
+    // Reason: pointers come from detoasted datums; the returned text is a copy.
     unsafe {
         let mut k = key_value(key);
         let found =
@@ -2544,17 +2649,12 @@ fn jsonb_extract_id(data: RawJsonb, key: default!(&str, "'id'")) -> Option<Strin
             return None;
         }
         match (*found).type_ {
-            pg_sys::jbvType::jbvString => {
-                let n = usize::try_from((*found).val.string.len).unwrap_or(0);
-                let bytes = std::slice::from_raw_parts((*found).val.string.val.cast::<u8>(), n);
-                // jsonb strings are validated UTF-8 on the way in.
-                Some(String::from_utf8_lossy(bytes).into_owned())
-            }
+            pg_sys::jbvType::jbvString => Some(ServerText::new(string_bytes(&*found))),
             // Rendered by PostgreSQL's own numeric output, which is the canonical
             // spelling and matches what the serde version produced.
             pg_sys::jbvType::jbvNumeric => {
                 pgrx::AnyNumeric::from_datum(pg_sys::Datum::from((*found).val.numeric), false)
-                    .map(|n| n.to_string())
+                    .map(|n| ServerText::new(n.to_string().as_bytes()))
             }
             _ => None,
         }
@@ -2767,13 +2867,8 @@ mod tests {
     }
 
     /// Numbers match by value, as `PostgreSQL` does: `'2'::jsonb = '2.0'::jsonb`
-    /// is true, and containment agrees.
-    ///
-    /// This is a deliberate *divergence* from the serde implementation, which
-    /// compares `serde_json::Number` structurally and so fails to match `2` when
-    /// given `2.0`. A caller passing `to_jsonb(2.0)` or a numeric column silently
-    /// matched nothing before. Asserting the SQL-consistent behaviour here so the
-    /// difference is pinned rather than discovered later.
+    /// is true, and containment agrees. A caller may pass `to_jsonb(2.0)` or a
+    /// numeric column.
     #[pg_test]
     fn numbers_match_by_value_not_by_scale() {
         let matched = Spi::get_one::<bool>(
@@ -2909,11 +3004,8 @@ mod tests {
             .expect("SPI ok");
     }
 
-    /// `jsonb_extract_id` round-trips numbers through `serde_json`, which parses
-    /// into `f64` and so renders `1.50` as `1.5`. Reading the stored numeric
-    /// directly preserves the scale, which is what `->>` gives:
-    /// `'{"id":1.50}'::jsonb ->> 'id'` is `1.50`. Asserting the SQL-consistent
-    /// answer, and noting the divergence rather than hiding it.
+    /// The scale is preserved, as `->>` does: `'{"id":1.50}'::jsonb ->> 'id'` is
+    /// `1.50`.
     #[pg_test]
     fn extract_id_preserves_numeric_scale() {
         let got = Spi::get_one::<String>(r#"SELECT jsonb_extract_id('{"id":1.50}','id')"#)
@@ -3209,7 +3301,7 @@ mod tests {
                 "'id'",
                 "NULL",
             ),
-            // decimal sort key -- AnyNumeric orders these the same as serde's f64
+            // decimal sort key
             (
                 r#"{"p":[{"id":1.5},{"id":3.5}]}"#,
                 "p",
@@ -3713,8 +3805,8 @@ mod tests {
     /// The coalesced changeset, every op type against the serde original: set /
     /// remove / merge / `deep_merge` / increment / array_{`update,update_all,replace`,
     /// upsert,delete,insert}, both path forms, multi-op sequences, text keys, and
-    /// -- critically -- number scale, which must be lost identically (`serde_json`
-    /// has no `arbitrary_precision`, so 1.50 becomes 1.5 in both).
+    /// number scale. The two share the op logic, so exactness itself is checked
+    /// against native SQL in `sql_properties`.
     #[pg_test]
     fn apply_changeset_matches_serde() {
         // (doc, ops)
@@ -3782,7 +3874,7 @@ mod tests {
                 r#"{"stats":{"count":10},"posts":[{"id":1}]}"#,
                 r#"[{"op":"increment","path":"stats.count","by":1},{"op":"array_insert","path":"posts","value":{"id":2}},{"op":"set","path":"updated","value":true}]"#,
             ),
-            // number scale is lost identically (the correctness risk of this port)
+            // number scale
             (r#"{"price":1.50,"qty":2}"#, r"[]"),
             (
                 r#"{"price":1.50}"#,

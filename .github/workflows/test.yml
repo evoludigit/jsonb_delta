@@ -109,14 +109,23 @@ jobs:
             echo "✅ PASSED: v0.1.0 smoke tests"
           fi
 
+      - name: Test a LATIN1 database
+        run: |
+          PG_PORT=$(sudo pg_lsclusters -h | grep "^${{ matrix.pg-version }} main" | awk '{print $3}')
+          sudo -u postgres psql -p "$PG_PORT" -v ON_ERROR_STOP=1 \
+            -c "CREATE DATABASE test_jsonb_delta_latin1 ENCODING 'LATIN1' LOCALE 'C' TEMPLATE template0;"
+          sudo -u postgres psql -p "$PG_PORT" -d test_jsonb_delta_latin1 -v ON_ERROR_STOP=1 \
+            -c "CREATE EXTENSION jsonb_delta;" -f test/latin1_encoding.sql
+
       - name: Validate SQL schema generation
         run: |
           VERSION=$(grep -m1 '^version' Cargo.toml | cut -d'"' -f2)
           cargo pgrx schema pg${{ matrix.pg-version }} > /tmp/generated-schema.sql
 
-          # Compare the SQL contract, not pgrx's "-- src/file.rs:LINE" comments,
-          # which move whenever unrelated code above a function changes.
-          contract() { grep -v '^--' "$1" | sed '/^[[:space:]]*$/d'; }
+          # Compare the SQL contract, not pgrx's comments: "-- src/file.rs:LINE"
+          # moves whenever unrelated code above a function changes, and
+          # "/* RustType */" names the Rust type behind an SQL type.
+          contract() { grep -v '^--' "$1" | sed -e 's:/\*.*\*/::g' -e 's/[[:space:]]*$//' -e '/^$/d'; }
           if ! diff -u <(contract "sql/jsonb_delta--${VERSION}.sql") <(contract /tmp/generated-schema.sql); then
             echo "❌ Generated schema doesn't match committed version!"
             echo "Run: just schema"
