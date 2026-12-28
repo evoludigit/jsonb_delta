@@ -44,10 +44,8 @@ This document describes the security threat model for jsonb_delta using the **ST
 - ✅ PostgreSQL memory limits (work_mem, max_stack_depth)
 - ✅ O(n) time complexity algorithms
 - ✅ No unbounded recursion
-- ✅ **Explicit depth limit: MAX 1000 levels** (Phase 1: Security Hardening)
+- ✅ **Explicit depth limit: MAX 1000 levels** on merged and inserted values in functions that recurse
 - ✅ Clear error messages for violations
-- ✅ Fuzzing validation (24h runs clean)
-- ✅ Depth validation in all entry points
 
 **Residual Risk**: **LOW** → Depth limits implemented
 
@@ -76,11 +74,10 @@ This document describes the security threat model for jsonb_delta using the **ST
 - Exploit unoptimized array operations
 
 **Mitigations**:
-- ✅ SIMD-optimized array search (8-way unrolling)
-- ✅ HashMap for batch operations (O(1) lookups)
 - ✅ Performance benchmarks validate efficiency
 
-**Residual Risk**: **LOW**
+**Residual Risk**: batch updates compare every element with every update, so large batches are
+expensive.
 
 **Testing**: Benchmark suite in `test/benchmark_*.sql`
 
@@ -97,17 +94,14 @@ This document describes the security threat model for jsonb_delta using the **ST
 
 **Mitigations**:
 - ✅ Rust memory safety (compile-time guarantees)
-- ✅ MIRI testing (undefined behavior detection)
-- ✅ Address/leak/thread sanitizers in CI
-- ✅ Minimal unsafe code (only pgrx requirements)
-- ✅ All unsafe blocks documented with safety invariants
+- ✅ `unsafe` confined to one module, `src/binary.rs`
+- ✅ Test suite runs on servers built with assertions and memory-context checks
 
 **Residual Risk**: **LOW**
 
 **Testing**:
-- MIRI runs on every PR
-- Memory sanitizers in CI/CD
-- Fuzzing for edge cases
+- `cargo pgrx test` on PostgreSQL 15-19 for every PR
+- MIRI and sanitizers do not run in CI
 
 ---
 
@@ -122,8 +116,7 @@ This document describes the security threat model for jsonb_delta using the **ST
 
 **Mitigations**:
 - ✅ Minimal dependencies (only 3 runtime crates)
-- ✅ Weekly cargo audit in CI
-- ✅ Dependabot automated updates
+- ✅ cargo audit on every PR
 - ✅ Locked dependencies (Cargo.lock committed)
 - ✅ SBOM generation for transparency
 
@@ -173,14 +166,14 @@ REVOKE ALL ON TABLE source_table FROM app_user;
 - ✅ Atomic operations (no partial updates)
 - ✅ Input validation (type checking)
 - ✅ Comprehensive test suite (654 LOC SQL tests)
-- ✅ Fuzzing for edge cases
 
-**Residual Risk**: **LOW**
+**Known issue**: `jsonb_apply_changeset` can alter large or high-precision numbers, and non-ASCII
+text in databases that do not use UTF-8. See [#52](https://github.com/evoludigit/jsonb_delta/issues/52).
 
 **Testing**:
-- 30+ unit tests
-- 6 SQL integration test files
-- Fuzzing (fuzz_merge_shallow, fuzz_deep_merge)
+- Generated documents compared with native SQL (`src/sql_properties.rs`)
+- Differential tests against a safe-Rust reference implementation
+- SQL integration tests in `test/sql/`
 
 ---
 
@@ -214,9 +207,7 @@ REVOKE ALL ON TABLE source_table FROM app_user;
 | Data corruption | 8 | 2 | 2 | 9 | 3 | **24/50** | LOW |
 | Info disclosure | 4 | 3 | 4 | 3 | 5 | **19/50** | LOW |
 
-**Key Finding**: All security risks are now LOW priority. DoS via deeply nested JSON has been mitigated (21/50, LOW priority).
-
-**Status**: Security hardening complete - depth limits implemented and tested.
+These scores date from 2025-12 and predate the binary JSONB implementation and issue #52.
 
 ---
 
@@ -239,22 +230,21 @@ The following are **NOT** covered by this threat model:
 1. **Language Layer**: Rust memory safety
 2. **Application Layer**: Type-safe pgrx bindings
 3. **Database Layer**: PostgreSQL permissions, MVCC
-4. **Testing Layer**: Fuzzing, MIRI, sanitizers
-5. **Supply Chain**: SBOM, dependency scanning, SLSA provenance
+4. **Testing Layer**: Differential and property tests on assertion-enabled servers
+5. **Supply Chain**: signed SBOM, dependency audit
 
 ---
 
 ## Recommendations
 
-### Immediate (v0.3.2)
+### Immediate
 
-1. ✅ Add MIRI testing (DONE - in CI)
-2. ✅ Add fuzzing (DONE - nightly CI)
-3. ✅ Add container scanning (DONE - Trivy)
+1. Fuzz the path parser and the changeset code
+2. Run a memory checker over the binary JSONB code
 
 ### Short-term (v0.4.0)
 
-1. ✅ **Depth limit validation implemented** (Phase 1 complete)
+1. ✅ **Depth limit validation implemented** for functions that recurse
 2. Add complexity limit for large documents
 3. External security audit
 
