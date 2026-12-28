@@ -69,6 +69,10 @@ mod contract;
 #[cfg(test)]
 mod property_tests;
 
+// Properties of the exported SQL functions, checked inside PostgreSQL.
+#[cfg(any(test, feature = "pg_test"))]
+mod sql_properties;
+
 // Re-exports for public API (maintains backward compatibility)
 pub use array_ops::*;
 pub use changeset::*;
