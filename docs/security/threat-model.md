@@ -45,6 +45,8 @@ This document describes the security threat model for jsonb_delta using the **ST
 - ✅ O(n) time complexity algorithms
 - ✅ No unbounded recursion
 - ✅ **Explicit depth limit: MAX 1000 levels** on merged and inserted values in functions that recurse
+- ✅ `statement_timeout` stops every function that walks a document (`src/resource_limits.rs`)
+- ✅ Per-call limits on array padding and on copies of one value
 - ✅ Clear error messages for violations
 
 **Residual Risk**: **LOW** → Depth limits implemented

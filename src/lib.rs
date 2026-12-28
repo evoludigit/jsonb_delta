@@ -69,13 +69,17 @@ mod contract;
 #[cfg(test)]
 mod property_tests;
 
+// Cancellation and memory limits of the exported SQL functions.
+#[cfg(any(test, feature = "pg_test"))]
+mod resource_limits;
+
 // Properties of the exported SQL functions, checked inside PostgreSQL.
 #[cfg(any(test, feature = "pg_test"))]
 mod sql_properties;
 
 // Re-exports for public API (maintains backward compatibility)
 pub use array_ops::*;
-pub use changeset::*;
+pub use changeset::{apply_changeset, MAX_CHANGESET_OPS};
 pub use depth::validate_depth;
 pub use depth::MAX_JSONB_DEPTH;
 pub use merge::*;

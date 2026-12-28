@@ -147,9 +147,8 @@ SELECT jsonb_array_update_where(
 
 **Performance**: single-pass over the array instead of one pass per update.
 Measured at parity (~1.07×) with native re-aggregation for 10 updates in a
-100-element array; the current implementation scans the spec list per element
-(O(elements × specs)), so `jsonb_apply_changeset` overtakes it at high update
-counts. See
+100-element array, before specs were looked up by key instead of scanned for
+each element. See
 [../benchmarks/2026-07-21-issue15-ccx13.md](../benchmarks/2026-07-21-issue15-ccx13.md).
 
 **Use Case**: Update multiple items in an array in a single operation.
@@ -549,6 +548,15 @@ SELECT jsonb_merge_shallow('"not an object"'::jsonb, '{}'::jsonb);
 
 Array indices used in path operations (`jsonb_delta_set_path`, `jsonb_delta_array_update_where_path`) are capped at **100,000**.
 Requests for larger indices return an error: `Array index N exceeds maximum allowed size 100000`.
+
+### Memory per Call
+
+- One call, including a whole `jsonb_apply_changeset`, may add at most **100,000** nulls to reach indices beyond the end of arrays.
+- In one `jsonb_apply_changeset`, the copies `array_update_all` makes of its `value` may total at most **256 MB**, the largest document PostgreSQL can store.
+
+### Cancellation
+
+Functions that walk a document check for interrupts, so `statement_timeout` and `pg_cancel_backend` stop them.
 
 ### Path Key Length
 

@@ -32,6 +32,7 @@
 //! operator across the whole size sweep and refuses to report a ratio if they
 //! ever differ.
 
+use crate::depth::Allowance;
 use pgrx::pg_sys;
 use pgrx::prelude::*;
 use pgrx::PgMemoryContexts;
@@ -281,6 +282,25 @@ impl JsonbBuilder {
     }
 }
 
+/// The next token of a container, without descending into nested ones.
+///
+/// Every walk in this module goes through here, so that each of them can be
+/// cancelled: `statement_timeout` and `pg_cancel_backend` only take effect where
+/// interrupts are checked. The error unwinds as a panic, so Rust values are
+/// dropped as usual.
+///
+/// # Safety
+///
+/// `it` must point to a live iterator and `v` to a writable `JsonbValue`.
+#[inline]
+unsafe fn next_token(
+    it: *mut *mut pg_sys::JsonbIterator,
+    v: *mut pg_sys::JsonbValue,
+) -> pg_sys::JsonbIteratorToken::Type {
+    pgrx::check_for_interrupts();
+    unsafe { pg_sys::JsonbIteratorNext(it, v, true) }
+}
+
 /// Copy every key/value pair of an object container into `state`.
 ///
 /// `skipNested` is true, so a nested object or array arrives as a single
@@ -298,16 +318,16 @@ unsafe fn push_object_pairs(container: *mut pg_sys::JsonbContainer, state: &mut 
         let mut v = std::mem::zeroed::<pg_sys::JsonbValue>();
 
         // Consume the opening WJB_BEGIN_OBJECT.
-        pg_sys::JsonbIteratorNext(&raw mut it, &raw mut v, true);
+        next_token(&raw mut it, &raw mut v);
 
         loop {
-            let tok = pg_sys::JsonbIteratorNext(&raw mut it, &raw mut v, true);
+            let tok = next_token(&raw mut it, &raw mut v);
             if tok != pg_sys::JsonbIteratorToken::WJB_KEY {
                 break;
             }
             state.push(pg_sys::JsonbIteratorToken::WJB_KEY, &raw mut v);
 
-            pg_sys::JsonbIteratorNext(&raw mut it, &raw mut v, true);
+            next_token(&raw mut it, &raw mut v);
             state.push(pg_sys::JsonbIteratorToken::WJB_VALUE, &raw mut v);
         }
     }
@@ -485,11 +505,11 @@ unsafe fn rebuild_with_array_transform(
 
         let mut it = pg_sys::JsonbIteratorInit(doc);
         let mut v = std::mem::zeroed::<pg_sys::JsonbValue>();
-        pg_sys::JsonbIteratorNext(&raw mut it, &raw mut v, true);
+        next_token(&raw mut it, &raw mut v);
 
         let mut done = false;
         loop {
-            let tok = pg_sys::JsonbIteratorNext(&raw mut it, &raw mut v, true);
+            let tok = next_token(&raw mut it, &raw mut v);
             if tok != pg_sys::JsonbIteratorToken::WJB_KEY {
                 break;
             }
@@ -499,7 +519,7 @@ unsafe fn rebuild_with_array_transform(
                     == array_path.as_bytes();
 
             state.push(pg_sys::JsonbIteratorToken::WJB_KEY, &raw mut v);
-            pg_sys::JsonbIteratorNext(&raw mut it, &raw mut v, true);
+            next_token(&raw mut it, &raw mut v);
 
             let is_array = v.type_ == pg_sys::jbvType::jbvBinary
                 && (*v.val.binary.data).header & pg_sys::JB_FARRAY != 0;
@@ -517,10 +537,10 @@ unsafe fn rebuild_with_array_transform(
 
             let mut ait = pg_sys::JsonbIteratorInit(v.val.binary.data);
             let mut ev = std::mem::zeroed::<pg_sys::JsonbValue>();
-            pg_sys::JsonbIteratorNext(&raw mut ait, &raw mut ev, true);
+            next_token(&raw mut ait, &raw mut ev);
 
             loop {
-                let etok = pg_sys::JsonbIteratorNext(&raw mut ait, &raw mut ev, true);
+                let etok = next_token(&raw mut ait, &raw mut ev);
                 if etok != pg_sys::JsonbIteratorToken::WJB_ELEM {
                     break;
                 }
@@ -624,8 +644,8 @@ unsafe fn root_as_value(j: &RawJsonb) -> pg_sys::JsonbValue {
         {
             let mut it = pg_sys::JsonbIteratorInit(v.val.binary.data);
             let mut inner = std::mem::zeroed::<pg_sys::JsonbValue>();
-            pg_sys::JsonbIteratorNext(&raw mut it, &raw mut inner, true);
-            pg_sys::JsonbIteratorNext(&raw mut it, &raw mut inner, true);
+            next_token(&raw mut it, &raw mut inner);
+            next_token(&raw mut it, &raw mut inner);
             return inner;
         }
         v
@@ -824,9 +844,9 @@ fn jsonb_array_update_where_batch(
         {
             let mut it = pg_sys::JsonbIteratorInit(specs_root);
             let mut sv = std::mem::zeroed::<pg_sys::JsonbValue>();
-            pg_sys::JsonbIteratorNext(&raw mut it, &raw mut sv, true);
+            next_token(&raw mut it, &raw mut sv);
             loop {
-                let tok = pg_sys::JsonbIteratorNext(&raw mut it, &raw mut sv, true);
+                let tok = next_token(&raw mut it, &raw mut sv);
                 if tok != pg_sys::JsonbIteratorToken::WJB_ELEM {
                     break;
                 }
@@ -851,9 +871,16 @@ fn jsonb_array_update_where_batch(
                 {
                     continue;
                 }
-                specs.push((*mv, (*up).val.binary.data));
+                // An object or array never equals an element's key.
+                if (*mv).type_ != pg_sys::jbvType::jbvBinary {
+                    specs.push((*mv, (*up).val.binary.data));
+                }
             }
         }
+        // Sorted for lookup by value. The sort is stable and `dedup_by` keeps the
+        // first of equal keys, so the first spec for a key still wins.
+        specs.sort_by(|a, b| binary_compare(&a.0, &b.0));
+        specs.dedup_by(|b, a| binary_compare(&a.0, &b.0).is_eq());
 
         RawJsonb(rebuild_with_batch_updates(
             target.container(),
@@ -870,7 +897,7 @@ fn jsonb_array_update_where_batch(
 /// # Safety
 ///
 /// `doc` must be a valid object container, and every pointer in `specs` must
-/// outlive the call.
+/// outlive the call. `specs` must be sorted by key, without duplicates.
 unsafe fn rebuild_with_batch_updates(
     doc: *mut pg_sys::JsonbContainer,
     array_path: &str,
@@ -886,10 +913,10 @@ unsafe fn rebuild_with_batch_updates(
 
         let mut it = pg_sys::JsonbIteratorInit(doc);
         let mut v = std::mem::zeroed::<pg_sys::JsonbValue>();
-        pg_sys::JsonbIteratorNext(&raw mut it, &raw mut v, true);
+        next_token(&raw mut it, &raw mut v);
 
         loop {
-            let tok = pg_sys::JsonbIteratorNext(&raw mut it, &raw mut v, true);
+            let tok = next_token(&raw mut it, &raw mut v);
             if tok != pg_sys::JsonbIteratorToken::WJB_KEY {
                 break;
             }
@@ -899,7 +926,7 @@ unsafe fn rebuild_with_batch_updates(
                     == array_path.as_bytes();
 
             state.push(pg_sys::JsonbIteratorToken::WJB_KEY, &raw mut v);
-            pg_sys::JsonbIteratorNext(&raw mut it, &raw mut v, true);
+            next_token(&raw mut it, &raw mut v);
 
             if !is_target || v.type_ != pg_sys::jbvType::jbvBinary {
                 state.push(pg_sys::JsonbIteratorToken::WJB_VALUE, &raw mut v);
@@ -912,16 +939,19 @@ unsafe fn rebuild_with_batch_updates(
             );
             let mut ait = pg_sys::JsonbIteratorInit(v.val.binary.data);
             let mut ev = std::mem::zeroed::<pg_sys::JsonbValue>();
-            pg_sys::JsonbIteratorNext(&raw mut ait, &raw mut ev, true);
+            next_token(&raw mut ait, &raw mut ev);
             loop {
-                let etok = pg_sys::JsonbIteratorNext(&raw mut ait, &raw mut ev, true);
+                let etok = next_token(&raw mut ait, &raw mut ev);
                 if etok != pg_sys::JsonbIteratorToken::WJB_ELEM {
                     break;
                 }
-                let hit = specs
-                    .iter()
-                    .find(|(mv, _)| element_matches(&ev, match_key, mv));
-                if let Some((_, updates)) = hit {
+                let hit = field_of(&ev, match_key).and_then(|id| {
+                    specs
+                        .binary_search_by(|(key, _)| binary_compare(key, &id))
+                        .ok()
+                });
+                if let Some(found) = hit {
+                    let updates = &specs[found].1;
                     state.push(
                         pg_sys::JsonbIteratorToken::WJB_BEGIN_OBJECT,
                         std::ptr::null_mut(),
@@ -1076,10 +1106,10 @@ unsafe fn push_merged_at_path(
         if !container.is_null() {
             let mut it = pg_sys::JsonbIteratorInit(container);
             let mut v = std::mem::zeroed::<pg_sys::JsonbValue>();
-            pg_sys::JsonbIteratorNext(&raw mut it, &raw mut v, true);
+            next_token(&raw mut it, &raw mut v);
 
             loop {
-                let tok = pg_sys::JsonbIteratorNext(&raw mut it, &raw mut v, true);
+                let tok = next_token(&raw mut it, &raw mut v);
                 if tok != pg_sys::JsonbIteratorToken::WJB_KEY {
                     break;
                 }
@@ -1091,7 +1121,7 @@ unsafe fn push_merged_at_path(
 
                 state.push(pg_sys::JsonbIteratorToken::WJB_KEY, &raw mut v);
                 let mut child = std::mem::zeroed::<pg_sys::JsonbValue>();
-                pg_sys::JsonbIteratorNext(&raw mut it, &raw mut child, true);
+                next_token(&raw mut it, &raw mut child);
 
                 if !is_target {
                     state.push(pg_sys::JsonbIteratorToken::WJB_VALUE, &raw mut child);
@@ -1238,13 +1268,13 @@ unsafe fn depth_within(v: &pg_sys::JsonbValue, current: usize, max: usize) -> bo
         }
         let mut it = pg_sys::JsonbIteratorInit(v.val.binary.data);
         let mut child = std::mem::zeroed::<pg_sys::JsonbValue>();
-        pg_sys::JsonbIteratorNext(&raw mut it, &raw mut child, true);
+        next_token(&raw mut it, &raw mut child);
         loop {
-            let tok = pg_sys::JsonbIteratorNext(&raw mut it, &raw mut child, true);
+            let tok = next_token(&raw mut it, &raw mut child);
             match tok {
                 // An object key: the value follows and is the thing to descend.
                 pg_sys::JsonbIteratorToken::WJB_KEY => {
-                    pg_sys::JsonbIteratorNext(&raw mut it, &raw mut child, true);
+                    next_token(&raw mut it, &raw mut child);
                     if !depth_within(&child, current + 1, max) {
                         return false;
                     }
@@ -1286,13 +1316,13 @@ unsafe fn push_deep_merged(
         let mut it = pg_sys::JsonbIteratorInit(target);
         let mut key = std::mem::zeroed::<pg_sys::JsonbValue>();
         let mut tv = std::mem::zeroed::<pg_sys::JsonbValue>();
-        pg_sys::JsonbIteratorNext(&raw mut it, &raw mut key, true);
+        next_token(&raw mut it, &raw mut key);
         loop {
-            let tok = pg_sys::JsonbIteratorNext(&raw mut it, &raw mut key, true);
+            let tok = next_token(&raw mut it, &raw mut key);
             if tok != pg_sys::JsonbIteratorToken::WJB_KEY {
                 break;
             }
-            pg_sys::JsonbIteratorNext(&raw mut it, &raw mut tv, true);
+            next_token(&raw mut it, &raw mut tv);
 
             state.push(pg_sys::JsonbIteratorToken::WJB_KEY, &raw mut key);
             // `findJsonbValueFromContainer` reads the key for comparison only and
@@ -1315,13 +1345,13 @@ unsafe fn push_deep_merged(
         let mut sit = pg_sys::JsonbIteratorInit(source);
         let mut skey = std::mem::zeroed::<pg_sys::JsonbValue>();
         let mut sval = std::mem::zeroed::<pg_sys::JsonbValue>();
-        pg_sys::JsonbIteratorNext(&raw mut sit, &raw mut skey, true);
+        next_token(&raw mut sit, &raw mut skey);
         loop {
-            let tok = pg_sys::JsonbIteratorNext(&raw mut sit, &raw mut skey, true);
+            let tok = next_token(&raw mut sit, &raw mut skey);
             if tok != pg_sys::JsonbIteratorToken::WJB_KEY {
                 break;
             }
-            pg_sys::JsonbIteratorNext(&raw mut sit, &raw mut sval, true);
+            next_token(&raw mut sit, &raw mut sval);
             let found =
                 pg_sys::findJsonbValueFromContainer(target, pg_sys::JB_FOBJECT, &raw mut skey);
             if found.is_null() {
@@ -1398,6 +1428,8 @@ const fn jbv_rank(t: pg_sys::jbvType::Type) -> u8 {
 /// Both must be initialized `JsonbValue`s whose payloads outlive the call.
 unsafe fn binary_compare(a: &pg_sys::JsonbValue, b: &pg_sys::JsonbValue) -> std::cmp::Ordering {
     use std::cmp::Ordering;
+    // Sorting makes many comparisons without walking a container.
+    pgrx::check_for_interrupts();
     let (ra, rb) = (jbv_rank(a.type_), jbv_rank(b.type_));
     if ra != rb {
         return ra.cmp(&rb);
@@ -1513,7 +1545,7 @@ unsafe fn push_array_with_insert(
 }
 
 /// Collect an array container's elements into a `Vec`, each borrowing into the
-/// source. Bounded by `MAX_JSONB_ARRAY_SIZE`, so the allocation is bounded.
+/// source. The allocation is proportional to the array, which is already in memory.
 ///
 /// # Safety
 ///
@@ -1523,9 +1555,9 @@ unsafe fn collect_elements(array: *mut pg_sys::JsonbContainer) -> Vec<pg_sys::Js
         let mut out = Vec::new();
         let mut it = pg_sys::JsonbIteratorInit(array);
         let mut ev = std::mem::zeroed::<pg_sys::JsonbValue>();
-        pg_sys::JsonbIteratorNext(&raw mut it, &raw mut ev, true);
+        next_token(&raw mut it, &raw mut ev);
         loop {
-            let tok = pg_sys::JsonbIteratorNext(&raw mut it, &raw mut ev, true);
+            let tok = next_token(&raw mut it, &raw mut ev);
             if tok != pg_sys::JsonbIteratorToken::WJB_ELEM {
                 break;
             }
@@ -1572,11 +1604,11 @@ fn jsonb_array_insert_where(
         let mut it = pg_sys::JsonbIteratorInit(target.container());
         let mut key = std::mem::zeroed::<pg_sys::JsonbValue>();
         let mut val = std::mem::zeroed::<pg_sys::JsonbValue>();
-        pg_sys::JsonbIteratorNext(&raw mut it, &raw mut key, true);
+        next_token(&raw mut it, &raw mut key);
 
         let mut found = false;
         loop {
-            let tok = pg_sys::JsonbIteratorNext(&raw mut it, &raw mut key, true);
+            let tok = next_token(&raw mut it, &raw mut key);
             if tok != pg_sys::JsonbIteratorToken::WJB_KEY {
                 break;
             }
@@ -1584,7 +1616,7 @@ fn jsonb_array_insert_where(
                 && usize::try_from(key.val.string.len).unwrap_or(0) == array_path.len()
                 && std::slice::from_raw_parts(key.val.string.val.cast::<u8>(), array_path.len())
                     == array_path.as_bytes();
-            pg_sys::JsonbIteratorNext(&raw mut it, &raw mut val, true);
+            next_token(&raw mut it, &raw mut val);
             state.push(pg_sys::JsonbIteratorToken::WJB_KEY, &raw mut key);
 
             if !is_target {
@@ -1660,9 +1692,9 @@ unsafe fn insert_into_array(
             );
             let mut ait = pg_sys::JsonbIteratorInit(array);
             let mut ev = std::mem::zeroed::<pg_sys::JsonbValue>();
-            pg_sys::JsonbIteratorNext(&raw mut ait, &raw mut ev, true);
+            next_token(&raw mut ait, &raw mut ev);
             loop {
-                let tok = pg_sys::JsonbIteratorNext(&raw mut ait, &raw mut ev, true);
+                let tok = next_token(&raw mut ait, &raw mut ev);
                 if tok != pg_sys::JsonbIteratorToken::WJB_ELEM {
                     break;
                 }
@@ -1726,7 +1758,8 @@ unsafe fn push_value_for_level(
     segs: &[crate::path::PathSegment],
     value: &pg_sys::JsonbValue,
     state: &mut JsonbBuilder,
-) {
+    allowance: &mut Allowance,
+) -> Result<(), String> {
     use crate::path::PathSegment;
     let is_last = segs.len() == 1;
     unsafe {
@@ -1744,13 +1777,13 @@ unsafe fn push_value_for_level(
                     let mut it = pg_sys::JsonbIteratorInit(container);
                     let mut k = std::mem::zeroed::<pg_sys::JsonbValue>();
                     let mut v = std::mem::zeroed::<pg_sys::JsonbValue>();
-                    pg_sys::JsonbIteratorNext(&raw mut it, &raw mut k, true);
+                    next_token(&raw mut it, &raw mut k);
                     loop {
-                        let tok = pg_sys::JsonbIteratorNext(&raw mut it, &raw mut k, true);
+                        let tok = next_token(&raw mut it, &raw mut k);
                         if tok != pg_sys::JsonbIteratorToken::WJB_KEY {
                             break;
                         }
-                        pg_sys::JsonbIteratorNext(&raw mut it, &raw mut v, true);
+                        next_token(&raw mut it, &raw mut v);
                         let is_key = k.type_ == pg_sys::jbvType::jbvString
                             && usize::try_from(k.val.string.len).unwrap_or(0) == key.len()
                             && std::slice::from_raw_parts(k.val.string.val.cast::<u8>(), key.len())
@@ -1769,7 +1802,7 @@ unsafe fn push_value_for_level(
                     let mut val = *value;
                     state.push(pg_sys::JsonbIteratorToken::WJB_VALUE, &raw mut val);
                 } else {
-                    push_value_for_level(child.as_ref(), &segs[1..], value, state);
+                    push_value_for_level(child.as_ref(), &segs[1..], value, state, allowance)?;
                 }
                 state.push(
                     pg_sys::JsonbIteratorToken::WJB_END_OBJECT,
@@ -1789,6 +1822,7 @@ unsafe fn push_value_for_level(
                     collect_elements(arr)
                 };
                 let existing_len = elements.len();
+                allowance.pad(idx.saturating_sub(existing_len))?;
 
                 // Elements before the target index: the existing ones, then
                 // JSON-null padding to reach the index (`ensure_array_capacity`).
@@ -1807,7 +1841,7 @@ unsafe fn push_value_for_level(
                     state.push(pg_sys::JsonbIteratorToken::WJB_ELEM, &raw mut val);
                 } else {
                     let child = elements.get(idx);
-                    push_value_for_level(child, &segs[1..], value, state);
+                    push_value_for_level(child, &segs[1..], value, state, allowance)?;
                 }
                 // Trailing elements the set did not disturb.
                 for e in elements.iter().skip(idx + 1) {
@@ -1821,6 +1855,7 @@ unsafe fn push_value_for_level(
             }
         }
     }
+    Ok(())
 }
 
 /// Set `value` at `path` in `target`, creating intermediates, without
@@ -1866,7 +1901,14 @@ fn jsonb_delta_set_path(target: RawJsonb, path: &str, value: RawJsonb) -> RawJso
         }
         let troot = root_as_value(&target);
         let mut state = JsonbBuilder::new();
-        push_value_for_level(Some(&troot), &segments, &vroot, &mut state);
+        push_value_for_level(
+            Some(&troot),
+            &segments,
+            &vroot,
+            &mut state,
+            &mut Allowance::new(),
+        )
+        .unwrap_or_else(|e| error!("Failed to set path '{}': {}", path, e));
         RawJsonb(pg_sys::JsonbValueToJsonb(state.finish()))
     }
 }
@@ -1968,19 +2010,21 @@ unsafe fn push_updated_element(
     segments: &[crate::path::PathSegment],
     value: &pg_sys::JsonbValue,
     state: &mut JsonbBuilder,
-) {
+) -> Result<(), String> {
     use crate::path::PathSegment;
+    let mut allowance = Allowance::new();
     unsafe {
         match segments.last().expect("segments is non-empty") {
             // The common case: a field name. Identical to set_path.
             PathSegment::Key(_) => {
-                push_value_for_level(Some(element), segments, value, state);
+                push_value_for_level(Some(element), segments, value, state, &mut allowance)
             }
             PathSegment::Index(_) => {
                 if segments.len() == 1 {
                     // A lone trailing index sets nothing: the element is untouched.
                     let mut e = *element;
                     state.push(pg_sys::JsonbIteratorToken::WJB_ELEM, &raw mut e);
+                    Ok(())
                 } else {
                     // Navigate/create the parent path but leave its leaf as the
                     // navigation found or synthesized it -- serde skips the final
@@ -1998,7 +2042,7 @@ unsafe fn push_updated_element(
                             }
                         }
                     });
-                    push_value_for_level(Some(element), parent, &leaf, state);
+                    push_value_for_level(Some(element), parent, &leaf, state, &mut allowance)
                 }
             }
         }
@@ -2084,10 +2128,10 @@ fn jsonb_delta_array_update_where_path(
         let mut it = pg_sys::JsonbIteratorInit(target.container());
         let mut key = std::mem::zeroed::<pg_sys::JsonbValue>();
         let mut val = std::mem::zeroed::<pg_sys::JsonbValue>();
-        pg_sys::JsonbIteratorNext(&raw mut it, &raw mut key, true);
+        next_token(&raw mut it, &raw mut key);
         let mut done = false;
         loop {
-            let tok = pg_sys::JsonbIteratorNext(&raw mut it, &raw mut key, true);
+            let tok = next_token(&raw mut it, &raw mut key);
             if tok != pg_sys::JsonbIteratorToken::WJB_KEY {
                 break;
             }
@@ -2095,7 +2139,7 @@ fn jsonb_delta_array_update_where_path(
                 && usize::try_from(key.val.string.len).unwrap_or(0) == array_key.len()
                 && std::slice::from_raw_parts(key.val.string.val.cast::<u8>(), array_key.len())
                     == array_key.as_bytes();
-            pg_sys::JsonbIteratorNext(&raw mut it, &raw mut val, true);
+            next_token(&raw mut it, &raw mut val);
             state.push(pg_sys::JsonbIteratorToken::WJB_KEY, &raw mut key);
 
             if !is_target {
@@ -2109,9 +2153,9 @@ fn jsonb_delta_array_update_where_path(
             );
             let mut ait = pg_sys::JsonbIteratorInit(val.val.binary.data);
             let mut ev = std::mem::zeroed::<pg_sys::JsonbValue>();
-            pg_sys::JsonbIteratorNext(&raw mut ait, &raw mut ev, true);
+            next_token(&raw mut ait, &raw mut ev);
             loop {
-                let etok = pg_sys::JsonbIteratorNext(&raw mut ait, &raw mut ev, true);
+                let etok = next_token(&raw mut ait, &raw mut ev);
                 if etok != pg_sys::JsonbIteratorToken::WJB_ELEM {
                     break;
                 }
@@ -2128,7 +2172,8 @@ fn jsonb_delta_array_update_where_path(
                             .unwrap_or_else(|e| error!("{}", e));
                         }
                     }
-                    push_updated_element(&ev, &segments, &uroot, &mut state);
+                    push_updated_element(&ev, &segments, &uroot, &mut state)
+                        .unwrap_or_else(|e| error!("{}", e));
                 } else {
                     state.push(pg_sys::JsonbIteratorToken::WJB_ELEM, &raw mut ev);
                 }
@@ -2374,9 +2419,9 @@ unsafe fn value_from_jbv(v: &pg_sys::JsonbValue, depth: usize) -> serde_json::Va
                     let mut arr = Vec::new();
                     let mut it = pg_sys::JsonbIteratorInit(c);
                     let mut e = std::mem::zeroed::<pg_sys::JsonbValue>();
-                    pg_sys::JsonbIteratorNext(&raw mut it, &raw mut e, true);
+                    next_token(&raw mut it, &raw mut e);
                     loop {
-                        let tok = pg_sys::JsonbIteratorNext(&raw mut it, &raw mut e, true);
+                        let tok = next_token(&raw mut it, &raw mut e);
                         if tok != pg_sys::JsonbIteratorToken::WJB_ELEM {
                             break;
                         }
@@ -2388,13 +2433,13 @@ unsafe fn value_from_jbv(v: &pg_sys::JsonbValue, depth: usize) -> serde_json::Va
                     let mut it = pg_sys::JsonbIteratorInit(c);
                     let mut k = std::mem::zeroed::<pg_sys::JsonbValue>();
                     let mut val = std::mem::zeroed::<pg_sys::JsonbValue>();
-                    pg_sys::JsonbIteratorNext(&raw mut it, &raw mut k, true);
+                    next_token(&raw mut it, &raw mut k);
                     loop {
-                        let tok = pg_sys::JsonbIteratorNext(&raw mut it, &raw mut k, true);
+                        let tok = next_token(&raw mut it, &raw mut k);
                         if tok != pg_sys::JsonbIteratorToken::WJB_KEY {
                             break;
                         }
-                        pg_sys::JsonbIteratorNext(&raw mut it, &raw mut val, true);
+                        next_token(&raw mut it, &raw mut val);
                         map.insert(string_from_jbv(&k), value_from_jbv(&val, depth + 1));
                     }
                     Value::Object(map)
@@ -2452,6 +2497,7 @@ unsafe fn scalar_to_jbv(v: &serde_json::Value) -> pg_sys::JsonbValue {
 /// `v` and everything reached through it must outlive the call.
 unsafe fn push_serde_member(v: &serde_json::Value, state: &mut JsonbBuilder, elem: bool) {
     use serde_json::Value;
+    pgrx::check_for_interrupts();
     unsafe {
         match v {
             Value::Object(_) | Value::Array(_) => {
@@ -2568,7 +2614,12 @@ fn jsonb_apply_changeset(doc: RawJsonb, ops: RawJsonb) -> RawJsonb {
             );
         }
 
-        crate::apply_changeset(&mut root, ops_arr).unwrap_or_else(|e| error!("{}", e));
+        let mut allowance = Allowance::new();
+        for (i, op) in ops_arr.iter().enumerate() {
+            pgrx::check_for_interrupts();
+            crate::changeset::apply_op(&mut root, op, i, &mut allowance)
+                .unwrap_or_else(|e| error!("{}", e));
+        }
 
         RawJsonb(value_to_jsonb(&root))
     }
@@ -2616,9 +2667,9 @@ fn jsonb_array_contains_id(
         let target = root_as_value(&id_value);
         let mut it = pg_sys::JsonbIteratorInit(array);
         let mut ev = std::mem::zeroed::<pg_sys::JsonbValue>();
-        pg_sys::JsonbIteratorNext(&raw mut it, &raw mut ev, true);
+        next_token(&raw mut it, &raw mut ev);
         loop {
-            let tok = pg_sys::JsonbIteratorNext(&raw mut it, &raw mut ev, true);
+            let tok = next_token(&raw mut it, &raw mut ev);
             if tok != pg_sys::JsonbIteratorToken::WJB_ELEM {
                 return false;
             }

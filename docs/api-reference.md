@@ -506,9 +506,8 @@ jsonb_array_update_where_batch(
 
 **Performance**: one pass over the array instead of one pass per update.
 Measured at parity (~1.07×) with native re-aggregation for 10 updates in a
-100-element array; the current implementation scans the spec list per element
-(O(elements × specs)), so `jsonb_apply_changeset` overtakes it at high update
-counts. See
+100-element array, before specs were looked up by key instead of scanned for
+each element. See
 [../benchmarks/2026-07-21-issue15-ccx13.md](../benchmarks/2026-07-21-issue15-ccx13.md).
 
 **Example**:
@@ -698,7 +697,7 @@ the native baseline. Full method and per-size numbers:
 | `jsonb_array_update_where` (single element) | **1.7–2.5×** | rises with array size |
 | `jsonb_array_delete_where` (single element) | **1.6–3.8×** | rises with array size |
 | `jsonb_merge_shallow` vs `\|\|` | **parity (~1.0×)** | not a speedup over the built-in |
-| `jsonb_array_update_where_batch` vs re-aggregation | **parity (~1.07×)** | single pass; O(elements × specs) today |
+| `jsonb_array_update_where_batch` vs re-aggregation | **parity (~1.07×)** | measured before specs were looked up by key |
 | `jsonb_apply_changeset` vs N chained patches | **up to ~21×** at high N | small loss at 1–2 edits |
 
 The earlier per-function millisecond table on this page cited figures that

@@ -4,6 +4,16 @@ on:
   push:
     tags:
       - 'v*.*.*'
+  # Without a tag, everything runs except the publishing jobs.
+  pull_request:
+    paths:
+      - .github/workflows/release.yml
+      - scripts/check_release_version.sh
+      - scripts/test_release_tarball.sh
+  workflow_dispatch:
+
+permissions:
+  contents: read
 
 env:
   CARGO_TERM_COLOR: always
@@ -11,9 +21,33 @@ env:
   PGRX_VERSION: "0.20.1"
 
 jobs:
+  version:
+    name: Check the version
+    runs-on: ubuntu-latest
+    outputs:
+      version: ${{ steps.check.outputs.version }}
+    steps:
+      - uses: actions/checkout@v4
+      - id: check
+        env:
+          TAG: ${{ github.ref_type == 'tag' && github.ref_name || '' }}
+        run: |
+          version="$(./scripts/check_release_version.sh "$TAG")"
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+
+  # A pull request runs these on its own.
+  test:
+    name: Tests
+    if: github.ref_type == 'tag'
+    needs: [version]
+    uses: ./.github/workflows/test.yml
+
   build-release:
     name: Build Release for PostgreSQL ${{ matrix.pg-version }}
-    runs-on: ubuntu-latest
+    needs: [version]
+    # The library needs the glibc of the system it is built on, or newer. An older
+    # image keeps it loadable on Debian 12 and other older systems.
+    runs-on: ubuntu-22.04
 
     strategy:
       matrix:
@@ -56,17 +90,40 @@ jobs:
       - name: Create tarball
         run: |
           cd target/release/jsonb_delta-pg${{ matrix.pg-version }}
-          tar czf ../jsonb_delta-${{ github.ref_name }}-pg${{ matrix.pg-version }}.tar.gz .
+          tar czf ../jsonb_delta-v${{ needs.version.outputs.version }}-pg${{ matrix.pg-version }}.tar.gz .
 
       - name: Upload release artifact
         uses: actions/upload-artifact@v4
         with:
           name: jsonb_delta-pg${{ matrix.pg-version }}
-          path: target/release/jsonb_delta-${{ github.ref_name }}-pg${{ matrix.pg-version }}.tar.gz
+          path: target/release/jsonb_delta-v${{ needs.version.outputs.version }}-pg${{ matrix.pg-version }}.tar.gz
+
+  install-test:
+    name: Install on ${{ matrix.image }}, PostgreSQL ${{ matrix.pg-version }}
+    needs: [version, build-release]
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        image: ['debian:12', 'debian:13']
+        pg-version: [15, 16, 17, 18, 19]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: jsonb_delta-pg${{ matrix.pg-version }}
+          path: tarball
+      - name: Install the tarball in a clean container and use it
+        run: |
+          docker run --rm -v "$PWD:/work:ro" ${{ matrix.image }} \
+            /work/scripts/test_release_tarball.sh \
+            "/work/tarball/jsonb_delta-v${{ needs.version.outputs.version }}-pg${{ matrix.pg-version }}.tar.gz" \
+            ${{ matrix.pg-version }}
 
   create-release:
     name: Create GitHub Release
-    needs: [build-release]
+    if: github.ref_type == 'tag'
+    needs: [test, install-test]
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -82,10 +139,7 @@ jobs:
             found && /^## \[/ { exit }
             found { print }
           ' CHANGELOG.md > release-notes.md
-          if [ ! -s release-notes.md ]; then
-            echo "No CHANGELOG.md section for $version; using a generic body." >&2
-            printf 'Release %s.\n\nSee CHANGELOG.md for details.\n' "$GITHUB_REF_NAME" > release-notes.md
-          fi
+          test -s release-notes.md || { echo "The CHANGELOG.md section for $version is empty." >&2; exit 1; }
           echo '----- release notes -----'
           cat release-notes.md
 
@@ -101,7 +155,7 @@ jobs:
           fail_on_unmatched_files: true
           body_path: release-notes.md
           draft: false
-          prerelease: ${{ contains(github.ref, 'alpha') || contains(github.ref, 'beta') }}
+          prerelease: ${{ contains(github.ref_name, '-') }}  # semver: any suffix
 
   sbom:
     name: SBOM
