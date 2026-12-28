@@ -24,6 +24,7 @@ use serde_json::{Map, Value};
 use crate::array_ops::{find_insertion_point, validate_match_key};
 use crate::depth::{validate_array_index, MAX_JSONB_ARRAY_SIZE};
 use crate::find_element_by_match;
+use crate::number::{add_numbers, values_equal};
 use crate::path::{parse_path, set_path, PathSegment};
 use crate::{validate_depth, value_type_name, MAX_JSONB_DEPTH};
 
@@ -201,40 +202,29 @@ fn apply_increment(doc: &mut Value, op: &Map<String, Value>, i: usize) -> Result
             "changeset op #{i} (increment) requires a \"by\" field"
         ));
     };
-    if !by.is_number() {
+    let Value::Number(by) = by else {
         return Err(format!(
             "changeset op #{i} (increment): \"by\" must be a number, got: {}",
             value_type_name(by)
         ));
-    }
+    };
     let target = navigate_create_mut(doc, &segments)?;
 
-    let new_value = if target.is_null() {
+    let sum = match &*target {
         // Absent counter starts at 0, so 0 + by == by.
-        by.clone()
-    } else if let (Some(t), Some(b)) = (target.as_i64(), by.as_i64()) {
-        // Integer path: refuse to silently wrap (audit-conscious).
-        let sum = t
-            .checked_add(b)
-            .ok_or_else(|| format!("changeset op #{i} (increment): integer overflow"))?;
-        Value::Number(sum.into())
-    } else if let Some(t) = target.as_f64() {
-        let b = by.as_f64().unwrap(); // by.is_number() checked above
-        finite_number(t + b, i)?
-    } else {
-        return Err(format!(
-            "changeset op #{i} (increment): target at path is {}, not a number",
-            value_type_name(target)
-        ));
+        Value::Null => by.clone(),
+        Value::Number(t) => add_numbers(t, by).ok_or_else(|| {
+            format!("changeset op #{i} (increment): result is out of range for numeric")
+        })?,
+        other => {
+            return Err(format!(
+                "changeset op #{i} (increment): target at path is {}, not a number",
+                value_type_name(other)
+            ))
+        }
     };
-    *target = new_value;
+    *target = Value::Number(sum);
     Ok(())
-}
-
-fn finite_number(x: f64, i: usize) -> Result<Value, String> {
-    serde_json::Number::from_f64(x)
-        .map(Value::Number)
-        .ok_or_else(|| format!("changeset op #{i} (increment): result is not finite"))
 }
 
 fn apply_array_replace(doc: &mut Value, op: &Map<String, Value>, i: usize) -> Result<(), String> {
@@ -328,7 +318,10 @@ fn apply_array_update(
         }
         MatchScope::All => {
             for elem in items.iter_mut() {
-                if elem.get(match_key).is_some_and(|v| v == match_value) {
+                if elem
+                    .get(match_key)
+                    .is_some_and(|v| values_equal(v, match_value))
+                {
                     merge_into_element(elem, updates);
                 }
             }
@@ -696,16 +689,12 @@ mod unit_tests {
     }
 
     #[test]
-    fn test_increment_overflow_errors() {
-        let mut doc = json!({"n": i64::MAX});
-        let err = apply_changeset(
-            &mut doc,
-            json!([{"op":"increment","path":"n","by":1}])
-                .as_array()
-                .unwrap(),
-        )
-        .unwrap_err();
-        assert!(err.contains("overflow"));
+    fn test_increment_is_exact_beyond_i64() {
+        let out = run(
+            json!({"n": i64::MAX}),
+            json!([{"op":"increment","path":"n","by":1}]),
+        );
+        assert_eq!(out["n"].to_string(), "9223372036854775808");
     }
 
     #[test]

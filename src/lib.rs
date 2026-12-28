@@ -57,8 +57,8 @@ mod binary;
 mod changeset;
 mod depth;
 mod merge;
+mod number;
 pub mod path; // Public for doc tests
-mod search;
 
 // Exported-signature contract test (issue #12). Test-only: it introspects
 // pg_proc under the pgrx test harness, so it is gated like the other pg_test code.
@@ -150,8 +150,7 @@ fn jsonb_extract_id_reference(data: JsonB, key: default!(&str, "'id'")) -> Optio
 
 /// Check if JSONB array contains element with specific ID
 ///
-/// Fast containment check for `pg_tview` implementations, with optimized
-/// search for integer IDs using loop unrolling.
+/// Containment check for `pg_tview` implementations.
 ///
 /// # Arguments
 ///
@@ -164,15 +163,10 @@ fn jsonb_extract_id_reference(data: JsonB, key: default!(&str, "'id'")) -> Optio
 ///
 /// true if array contains element with matching ID, false otherwise
 ///
-/// # Performance
-///
-/// - **Integer IDs**: Uses `find_by_int_id_optimized()` with loop unrolling (~100ns/element)
-/// - **Non-integer IDs**: Generic search (~200ns/element)
-///
 /// # Examples
 ///
 /// ```sql
-/// -- Integer ID (uses optimized search)
+/// -- Integer ID
 /// SELECT jsonb_array_contains_id(
 ///     '{"posts": [{"id": 1}, {"id": 2}, {"id": 3}]}'::jsonb,
 ///     'posts',
@@ -181,7 +175,7 @@ fn jsonb_extract_id_reference(data: JsonB, key: default!(&str, "'id'")) -> Optio
 /// );
 /// -- Returns: true
 ///
-/// -- UUID (generic search)
+/// -- UUID
 /// SELECT jsonb_array_contains_id(
 ///     '{"posts": [{"id": "550e8400-..."}, {"id": "660f9500-..."}]}'::jsonb,
 ///     'posts',
@@ -245,21 +239,18 @@ fn jsonb_array_contains_id_reference(
     find_element_by_match(array, id_key, &id_value.0).is_some()
 }
 
-/// Find element in array by key-value match with integer optimization
+/// Find the first element whose `match_key` equals `match_value`, comparing
+/// numbers by value as `jsonb` equality does.
 #[inline]
 pub(crate) fn find_element_by_match(
     array: &[Value],
     match_key: &str,
     match_value: &Value,
 ) -> Option<usize> {
-    match_value.as_i64().map_or_else(
-        || {
-            array
-                .iter()
-                .position(|elem| elem.get(match_key).is_some_and(|v| v == match_value))
-        },
-        |int_id| crate::search::find_by_int_id_optimized(array, match_key, int_id),
-    )
+    array.iter().position(|elem| {
+        elem.get(match_key)
+            .is_some_and(|v| number::values_equal(v, match_value))
+    })
 }
 
 /// Update a field in a JSONB array element using nested paths

@@ -209,4 +209,156 @@ mod tests {
             },
         );
     }
+
+    /// Numbers that `f64` rounds, overflows or reformats.
+    const NUMBERS: [&str; 16] = [
+        "0",
+        "-0",
+        "1",
+        "1.0",
+        "1.50",
+        "-1.5",
+        "0.1",
+        "0.2",
+        "9007199254740993",
+        "9223372036854775807",
+        "-9223372036854775808",
+        "99999999999999999999",
+        "12345678901234567890.123",
+        "-0.00000000000000000000000001",
+        "1e400",
+        "1e-400",
+    ];
+
+    #[pg_test]
+    fn property_empty_changeset_is_identity() {
+        holds(
+            "apply_changeset(doc, []) = doc",
+            "SELECT jsonb_apply_changeset($1::jsonb, '[]')::text = $1::jsonb::text",
+            |rng| vec![value(rng, 4)],
+        );
+    }
+
+    /// The document and the new value are both stored exactly.
+    #[pg_test]
+    fn property_changeset_set_is_native_jsonb_set() {
+        holds(
+            "changeset set = jsonb_set",
+            "SELECT jsonb_apply_changeset($1::jsonb, jsonb_build_array(jsonb_build_object(
+                        'op', 'set', 'path', jsonb_build_array('b'), 'value', $2::jsonb)))::text
+                  = jsonb_set($1::jsonb, '{b}', $2::jsonb)::text",
+            |rng| vec![object(rng, 3), value(rng, 2)],
+        );
+    }
+
+    #[pg_test]
+    fn property_changeset_increment_is_native_addition() {
+        holds(
+            "changeset increment = numeric addition",
+            "SELECT jsonb_apply_changeset(jsonb_build_object('n', $1::jsonb),
+                        jsonb_build_array(jsonb_build_object(
+                            'op', 'increment', 'path', 'n', 'by', $2::jsonb)))::text
+                  = jsonb_build_object('n', $1::numeric + $2::numeric)::text",
+            |rng| vec![rng.pick(&NUMBERS).to_owned(), rng.pick(&NUMBERS).to_owned()],
+        );
+    }
+
+    /// Numbers match by value, as in `jsonb_array_delete_where`.
+    #[pg_test]
+    fn property_changeset_matches_numbers_by_value() {
+        holds(
+            "changeset array_delete = array_delete_where",
+            "WITH doc AS (
+                 SELECT jsonb_build_object('items', jsonb_agg(jsonb_build_object('id', n::jsonb))) AS d
+                   FROM unnest(ARRAY[$1, $2, $3]) n
+             )
+             SELECT jsonb_apply_changeset(d, jsonb_build_array(jsonb_build_object(
+                        'op', 'array_delete', 'path', 'items',
+                        'match_key', 'id', 'match_value', $4::jsonb)))::text
+                  = jsonb_array_delete_where(d, 'items', 'id', $4::jsonb)::text
+               FROM doc",
+            |rng| (0..4).map(|_| rng.pick(&NUMBERS).to_owned()).collect(),
+        );
+    }
+
+    /// Sort keys that are equal as `f64` still sort by their exact value.
+    #[pg_test]
+    fn property_changeset_sorts_numbers_exactly() {
+        holds(
+            "changeset array_insert = array_insert_where",
+            "WITH doc AS (
+                 SELECT jsonb_build_object('items',
+                            jsonb_agg(jsonb_build_object('v', n) ORDER BY n)) AS d
+                   FROM unnest(ARRAY[$1, $2, $3]::numeric[]) n
+             )
+             SELECT jsonb_apply_changeset(d, jsonb_build_array(jsonb_build_object(
+                        'op', 'array_insert', 'path', 'items', 'sort_key', 'v',
+                        'value', jsonb_build_object('v', $4::jsonb))))::text
+                  = jsonb_array_insert_where(
+                        d, 'items', jsonb_build_object('v', $4::jsonb), 'v', 'ASC')::text
+               FROM doc",
+            |rng| (0..4).map(|_| rng.pick(&NUMBERS).to_owned()).collect(),
+        );
+    }
+
+    /// A sum `numeric` cannot hold raises instead of being stored as something else.
+    #[pg_test(error = "changeset op #0 (increment): result is out of range for numeric")]
+    fn changeset_increment_out_of_range_raises() {
+        Spi::run(
+            "SELECT jsonb_apply_changeset(jsonb_build_object('n', n), jsonb_build_array(
+                        jsonb_build_object('op', 'increment', 'path', 'n', 'by', n)))
+               FROM (SELECT repeat('9', 131072)::numeric AS n) t",
+        )
+        .expect("SPI ok");
+    }
+
+    /// A top-level scalar is stored as a flagged one-element array, so every
+    /// argument that must be an object or an array has to refuse it explicitly.
+    #[pg_test]
+    fn scalars_are_refused_where_a_container_is_required() {
+        let calls = [
+            "jsonb_merge_shallow(S, '{}')",
+            "jsonb_merge_shallow('{}', S)",
+            "jsonb_smart_patch_scalar(S, '{}')",
+            "jsonb_smart_patch_scalar('{}', S)",
+            "jsonb_merge_at_path(S, '{}', '{}')",
+            "jsonb_merge_at_path(S, '{}', '{a}')",
+            "jsonb_merge_at_path('{}', S, '{a}')",
+            "jsonb_smart_patch_nested(S, '{}', '{a}')",
+            "jsonb_smart_patch_nested('{}', S, '{a}')",
+            "jsonb_array_update_where(S, 'p', 'id', '1', '{}')",
+            "jsonb_array_update_where('{\"p\":[]}', 'p', 'id', '1', S)",
+            "jsonb_smart_patch_array(S, '{}', 'p', 'id', '1')",
+            "jsonb_smart_patch_array('{\"p\":[]}', S, 'p', 'id', '1')",
+            "jsonb_array_update_where_batch(S, 'p', 'id', '[]')",
+            "jsonb_array_update_where_batch('{\"p\":[]}', 'p', 'id', S)",
+            "jsonb_array_delete_where(S, 'p', 'id', '1')",
+            "jsonb_array_insert_where(S, 'p', '1', NULL, NULL)",
+            "jsonb_delta_array_update_where_path(S, 'p', 'id', '1', 'a', '1')",
+            "jsonb_array_update_multi_row(ARRAY[S], 'p', 'id', '1', '{}')",
+            "jsonb_array_update_multi_row('{}', 'p', 'id', '1', S)",
+            "jsonb_apply_changeset('{}', S)",
+        ];
+        Spi::run(
+            "CREATE FUNCTION pg_temp.raises(q text) RETURNS boolean LANGUAGE plpgsql AS $fn$
+             BEGIN
+                 EXECUTE 'SELECT ' || q;
+                 RETURN false;
+             EXCEPTION WHEN raise_exception OR internal_error THEN RETURN true;
+             END $fn$",
+        )
+        .expect("helper created");
+        let accepted: Vec<_> = calls
+            .iter()
+            .flat_map(|call| {
+                ["5", "null", r#""x""#].map(|s| call.replace('S', &format!("'{s}'::jsonb")))
+            })
+            .filter(|call| {
+                Spi::get_one_with_args::<bool>("SELECT pg_temp.raises($1)", &[call.as_str().into()])
+                    .expect("SPI ok")
+                    == Some(false)
+            })
+            .collect();
+        assert!(accepted.is_empty(), "scalars accepted by: {accepted:#?}");
+    }
 }

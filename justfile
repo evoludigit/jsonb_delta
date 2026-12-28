@@ -37,6 +37,11 @@ test-sql:
     done
     echo "→ Running smoke test..."
     psql -d test_jsonb_delta -v ON_ERROR_STOP=1 -f test/smoke_test_v0.1.0.sql >/dev/null || exit 1
+    echo "→ Running the LATIN1 test..."
+    dropdb test_jsonb_delta_latin1 2>/dev/null || true
+    createdb --encoding=LATIN1 --locale=C --template=template0 test_jsonb_delta_latin1
+    psql -d test_jsonb_delta_latin1 -v ON_ERROR_STOP=1 \
+        -c "CREATE EXTENSION jsonb_delta;" -f test/latin1_encoding.sql >/dev/null || exit 1
     echo "✅ All SQL tests passed"
 
 # Test the packaged upgrade path (0.1.0 -> current)
