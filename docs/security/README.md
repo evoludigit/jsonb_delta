@@ -10,16 +10,19 @@ This directory contains all security-related documentation for jsonb_delta.
 
 ## Security Posture
 
-jsonb_delta achieves **A+ security grade** through:
+What is in place:
 
-- ✅ **Memory Safety**: Rust's compile-time guarantees + MIRI testing
-- ✅ **Fuzzing**: Continuous fuzzing with cargo-fuzz + OSS-Fuzz ready
-- ✅ **Supply Chain**: SBOM + SLSA Level 3 provenance + Cosign signing
-- ✅ **Dependency Scanning**: cargo audit + Dependabot + Trivy
-- ✅ **Secrets Detection**: TruffleHog on every PR
-- ✅ **Memory Sanitizers**: Address, leak, and thread sanitizers in CI
-- ✅ **Container Security**: Trivy scanning of Docker images
-- ✅ **Bug Bounty**: Informal program ($50-$500 rewards)
+- **Memory safety**: Rust, with `unsafe` confined to `src/binary.rs`, which reads PostgreSQL's
+  binary JSONB format. CI runs the full test suite on PostgreSQL 15-19 servers built with
+  assertions and memory-context checks.
+- **Differential testing**: results are compared with native SQL and with an independent
+  safe-Rust implementation of the same functions.
+- **Dependencies**: `cargo audit` on every pull request.
+- **Releases**: each release carries an SBOM signed with Cosign.
+- **Bug Bounty**: Informal program ($50-$500 rewards)
+
+What is not in place: MIRI and memory sanitizers do not run in CI, the existing fuzz targets do
+not yet cover the extension's own code, and releases carry no SLSA provenance.
 
 ## For Security Researchers
 
@@ -69,11 +72,8 @@ jsonb_delta achieves **A+ security grade** through:
 ### Security Testing
 
 ```bash
-# Memory safety (MIRI)
-cargo +nightly miri test --lib
-
-# Fuzzing (local)
-cargo +nightly fuzz run fuzz_merge_shallow
+# Full test suite on an assertion-enabled server
+cargo pgrx test pg19
 
 # Security audit
 cargo audit
@@ -85,12 +85,8 @@ trivy image jsonb_delta:test
 
 ### CI/CD Security Checks
 
-All security checks run automatically:
-- **Every PR**: MIRI, sanitizers, secrets scan, dependency audit
-- **Weekly**: Full security scan, container scan, fuzzing
-- **On Release**: SBOM generation, SLSA provenance, signing
-
-See: [.github/workflows/security-compliance.yml](../../.github/workflows/security-compliance.yml)
+- **Every PR**: full test suite, strict clippy, dependency audit
+- **On release**: SBOM generation and signing
 
 ## Compliance
 

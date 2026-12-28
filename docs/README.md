@@ -12,7 +12,7 @@ Welcome to the jsonb_delta documentation. This directory contains comprehensive 
 
 ## Security
 
-- **[Security Overview](security/README.md)** - A+ security posture
+- **[Security Overview](security/README.md)** - Security practices and checks
 - **[Threat Model](security/threat-model.md)** - STRIDE analysis of attack vectors
 - **[SBOM Process](security/sbom.md)** - Supply chain transparency
 - **[Vulnerability Disclosure](../SECURITY.md)** - Report security issues

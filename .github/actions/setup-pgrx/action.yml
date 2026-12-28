@@ -1,0 +1,48 @@
+name: Set up pgrx
+description: >
+  Install cargo-pgrx and one PostgreSQL major built by pgrx itself. That build has
+  assertions and memory-context checks enabled, and belongs to the runner's user,
+  so `cargo pgrx test` can install into it. Needs a Rust toolchain.
+
+inputs:
+  pg-version:
+    description: PostgreSQL major version
+    required: true
+  pgrx-version:
+    description: cargo-pgrx version; must match the pgrx crate pinned in Cargo.toml
+    required: true
+
+runs:
+  using: composite
+  steps:
+    - name: Install build dependencies
+      shell: bash
+      run: |
+        sudo apt-get update
+        sudo apt-get install -y build-essential bison flex pkg-config \
+          libreadline-dev zlib1g-dev libicu-dev libssl-dev \
+          clang llvm libclang-dev
+
+    # The binaries depend on the runner image's libraries. The month makes a new
+    # PostgreSQL minor release reach CI without anyone clearing the cache.
+    - name: Compute the cache key
+      id: key
+      shell: bash
+      run: echo "value=pgrx-${{ inputs.pgrx-version }}-pg${{ inputs.pg-version }}-${ImageOS}-$(date +%Y-%m)" >> "$GITHUB_OUTPUT"
+
+    - name: Cache cargo-pgrx and PostgreSQL
+      id: cache
+      uses: actions/cache@v4
+      with:
+        path: |
+          ~/.cargo/bin/cargo-pgrx
+          ~/.pgrx/config.toml
+          ~/.pgrx/*/pgrx-install
+        key: ${{ steps.key.outputs.value }}
+
+    - name: Install cargo-pgrx and build PostgreSQL
+      if: steps.cache.outputs.cache-hit != 'true'
+      shell: bash
+      run: |
+        cargo install --locked cargo-pgrx --version "${{ inputs.pgrx-version }}"
+        cargo pgrx init "--pg${{ inputs.pg-version }}" download

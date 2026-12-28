@@ -62,7 +62,6 @@ All versions tested with:
 - ✅ Unit tests (pgrx test framework)
 - ✅ SQL integration tests
 - ✅ Performance benchmarks
-- ✅ Fuzzing (24h runs)
 - ✅ Load testing (100 concurrent clients)
 
 ## Platform Support
