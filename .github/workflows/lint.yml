@@ -44,22 +44,11 @@ jobs:
             target
           key: ${{ runner.os }}-cargo-clippy-${{ hashFiles('**/Cargo.lock') }}
 
-      - name: Install PostgreSQL dev headers
-        run: |
-          # Add PostgreSQL APT repository
-          # apt.postgresql.org.sh installs the PGDG signing key and repo for this
-          # Ubuntu release (apt-key no longer exists on current runners)
-          sudo apt-get install -y postgresql-common
-          sudo /usr/share/postgresql-common/pgdg/apt.postgresql.org.sh -y
-
-          sudo apt-get update
-          sudo apt-get install -y postgresql-server-dev-19 libreadline-dev clang llvm libclang-dev
-
-      - name: Install cargo-pgrx
-        run: cargo install --locked cargo-pgrx --version "$PGRX_VERSION"
-
-      - name: Initialize pgrx
-        run: cargo pgrx init
+      - name: Set up pgrx
+        uses: ./.github/actions/setup-pgrx
+        with:
+          pg-version: 19
+          pgrx-version: ${{ env.PGRX_VERSION }}
 
       - name: Run Clippy
         run: cargo clippy --no-default-features --features pg19 --all-targets -- -D warnings
@@ -83,22 +72,11 @@ jobs:
             target
           key: ${{ runner.os }}-cargo-clippy-strict-${{ hashFiles('**/Cargo.lock') }}
 
-      - name: Install PostgreSQL dev headers
-        run: |
-          # Add PostgreSQL APT repository
-          # apt.postgresql.org.sh installs the PGDG signing key and repo for this
-          # Ubuntu release (apt-key no longer exists on current runners)
-          sudo apt-get install -y postgresql-common
-          sudo /usr/share/postgresql-common/pgdg/apt.postgresql.org.sh -y
-
-          sudo apt-get update
-          sudo apt-get install -y postgresql-server-dev-19 libreadline-dev clang llvm libclang-dev
-
-      - name: Install cargo-pgrx
-        run: cargo install --locked cargo-pgrx --version "$PGRX_VERSION"
-
-      - name: Initialize pgrx
-        run: cargo pgrx init
+      - name: Set up pgrx
+        uses: ./.github/actions/setup-pgrx
+        with:
+          pg-version: 19
+          pgrx-version: ${{ env.PGRX_VERSION }}
 
       - name: Run Clippy (strict mode)
         run: |
@@ -139,22 +117,11 @@ jobs:
             target
           key: ${{ runner.os }}-cargo-docs-${{ hashFiles('**/Cargo.lock') }}
 
-      - name: Install PostgreSQL dev headers
-        run: |
-          # Add PostgreSQL APT repository
-          # apt.postgresql.org.sh installs the PGDG signing key and repo for this
-          # Ubuntu release (apt-key no longer exists on current runners)
-          sudo apt-get install -y postgresql-common
-          sudo /usr/share/postgresql-common/pgdg/apt.postgresql.org.sh -y
-
-          sudo apt-get update
-          sudo apt-get install -y postgresql-server-dev-19 libreadline-dev clang llvm libclang-dev
-
-      - name: Install cargo-pgrx
-        run: cargo install --locked cargo-pgrx --version "$PGRX_VERSION"
-
-      - name: Initialize pgrx
-        run: cargo pgrx init
+      - name: Set up pgrx
+        uses: ./.github/actions/setup-pgrx
+        with:
+          pg-version: 19
+          pgrx-version: ${{ env.PGRX_VERSION }}
 
       - name: Build documentation
         run: cargo doc --no-deps
@@ -241,22 +208,11 @@ jobs:
             target
           key: ${{ runner.os }}-cargo-nightly-${{ hashFiles('**/Cargo.lock') }}
 
-      - name: Install PostgreSQL dev headers
-        run: |
-          # Add PostgreSQL APT repository
-          # apt.postgresql.org.sh installs the PGDG signing key and repo for this
-          # Ubuntu release (apt-key no longer exists on current runners)
-          sudo apt-get install -y postgresql-common
-          sudo /usr/share/postgresql-common/pgdg/apt.postgresql.org.sh -y
-
-          sudo apt-get update
-          sudo apt-get install -y postgresql-server-dev-19 libreadline-dev clang llvm libclang-dev
-
-      - name: Install cargo-pgrx
-        run: cargo install --locked cargo-pgrx --version "$PGRX_VERSION"
-
-      - name: Initialize pgrx
-        run: cargo pgrx init
+      - name: Set up pgrx
+        uses: ./.github/actions/setup-pgrx
+        with:
+          pg-version: 19
+          pgrx-version: ${{ env.PGRX_VERSION }}
 
       - name: Build with nightly
         run: cargo build --release
