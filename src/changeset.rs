@@ -85,7 +85,7 @@ pub fn apply_changeset(doc: &mut Value, ops: &[Value]) -> Result<(), String> {
 ///
 /// # Errors
 /// As [`apply_changeset`].
-pub(crate) fn apply_op(
+pub fn apply_op(
     doc: &mut Value,
     op: &Value,
     i: usize,
