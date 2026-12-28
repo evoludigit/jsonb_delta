@@ -454,7 +454,8 @@ Array Size: 1000 elements
   JSONB array of typed operations (`set`, `remove`, `merge`, `deep_merge`, `increment`,
   `array_update`, `array_update_all`, `array_replace`, `array_upsert`, `array_delete`,
   `array_insert`). Paths may be dot-notation strings or segment arrays; array matching supports
-  int, text, and UUID keys.
+  int, text, and UUID keys. Values an operation does not touch are preserved exactly, and
+  `increment` adds exactly, as `numeric` does.
 
   This is the function to reach for when a single denormalized row needs **many** changes at once
   (the incremental-view-maintenance case). Because the whole-document (de)serialization is paid

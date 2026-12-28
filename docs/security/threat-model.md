@@ -167,8 +167,9 @@ REVOKE ALL ON TABLE source_table FROM app_user;
 - ✅ Input validation (type checking)
 - ✅ Comprehensive test suite (654 LOC SQL tests)
 
-**Known issue**: `jsonb_apply_changeset` can alter large or high-precision numbers, and non-ASCII
-text in databases that do not use UTF-8. See [#52](https://github.com/evoludigit/jsonb_delta/issues/52).
+**Known issue in 0.4.1 and earlier**: `jsonb_apply_changeset` can alter large or high-precision
+numbers, and non-ASCII text in databases that do not use UTF-8. It is fixed after 0.4.1. See
+[#52](https://github.com/evoludigit/jsonb_delta/issues/52).
 
 **Testing**:
 - Generated documents compared with native SQL (`src/sql_properties.rs`)

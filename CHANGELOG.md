@@ -5,6 +5,31 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### Fixed
+
+- `jsonb_apply_changeset` no longer alters values the changeset does not touch
+  (#52). Large integers, long decimals and very large exponents were rounded or
+  turned into `null`, and trailing zeros were dropped (`1.50` became `1.5`).
+  **Documents already written through this function keep the altered values**;
+  recompute them from their source tables.
+- In databases that do not use UTF-8, `jsonb_apply_changeset` and
+  `jsonb_extract_id` no longer replace non-ASCII characters with `U+FFFD`. Text
+  that cannot be converted raises an error (#52).
+- `jsonb_array_update_where_batch` refuses a scalar `updates_array` instead of
+  returning the document unchanged.
+
+### Changed
+
+- `increment` in `jsonb_apply_changeset` adds exactly, as `numeric` does:
+  `0.1 + 0.2` is `0.3`, and a sum beyond `bigint` is stored instead of raising
+  `integer overflow`. A sum `numeric` cannot hold raises an error.
+- `jsonb_apply_changeset` matches numbers by value, as the other functions do:
+  a `match_value` of `1` now also matches an element holding `1.0`.
+- The Rust library enables serde_json's `arbitrary_precision` feature, which
+  Cargo applies to every user of that serde_json version in the same build.
+
 ## [0.4.1]
 
 > Bug-fix release. **The SQL contract does not change**: the 16 functions,

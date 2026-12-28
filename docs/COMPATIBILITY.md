@@ -31,6 +31,13 @@ release tarball. Other documents link here and don't restate it.
 | Nested paths | ✅ (v0.2.0+) | ✅ | Requires jsonb_delta 0.2.0+ |
 | Depth limits | ✅ (v0.2.0+) | ✅ | Security hardening |
 
+## Database Encoding
+
+UTF-8 is recommended. In databases with another encoding, document keys and values may contain
+any character of that encoding, but `text` arguments (paths, match keys, sort keys) must be ASCII;
+other characters raise an error. In `jsonb_apply_changeset` these are part of the `jsonb`
+changeset, so they have no such limit.
+
 ## Consumer Compatibility
 
 ### pg_tviews
