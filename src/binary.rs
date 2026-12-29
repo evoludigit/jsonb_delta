@@ -657,7 +657,7 @@ fn jsonb_array_update_where(
     match_value: RawJsonb,
     updates: RawJsonb,
 ) -> RawJsonb {
-    crate::array_ops::validate_match_key(match_key).unwrap_or_else(|e| error!("{}", e));
+    crate::value::validate_match_key(match_key).unwrap_or_else(|e| error!("{}", e));
     require_object(&target, "target");
     // Reason: pointers come from detoasted datums and the palloc'ing builder.
     unsafe {
@@ -697,7 +697,7 @@ fn jsonb_array_delete_where(
     match_key: &str,
     match_value: RawJsonb,
 ) -> RawJsonb {
-    crate::array_ops::validate_match_key(match_key).unwrap_or_else(|e| error!("{}", e));
+    crate::value::validate_match_key(match_key).unwrap_or_else(|e| error!("{}", e));
     require_object(&target, "target");
     // Reason: pointers come from detoasted datums and the palloc'ing builder.
     unsafe {
@@ -750,7 +750,7 @@ fn jsonb_smart_patch_array(
     match_key: &str,
     match_value: RawJsonb,
 ) -> RawJsonb {
-    crate::array_ops::validate_match_key(match_key).unwrap_or_else(|e| error!("{}", e));
+    crate::value::validate_match_key(match_key).unwrap_or_else(|e| error!("{}", e));
     require_object(&target, "target");
     // Reason: pointers come from detoasted datums and the palloc'ing builder.
     unsafe {
@@ -797,7 +797,7 @@ fn jsonb_array_update_where_batch(
     match_key: &str,
     updates_array: RawJsonb,
 ) -> RawJsonb {
-    crate::array_ops::validate_match_key(match_key).unwrap_or_else(|e| error!("{}", e));
+    crate::value::validate_match_key(match_key).unwrap_or_else(|e| error!("{}", e));
     require_object(&target, "target");
 
     // Reason: pointers come from detoasted datums and the palloc'ing builder.
@@ -2029,7 +2029,7 @@ fn jsonb_delta_array_update_where_path(
     update_path: &str,
     update_value: RawJsonb,
 ) -> RawJsonb {
-    crate::array_ops::validate_match_key(match_key).unwrap_or_else(|e| error!("{}", e));
+    crate::value::validate_match_key(match_key).unwrap_or_else(|e| error!("{}", e));
     let segments = crate::path::parse_path(update_path)
         .unwrap_or_else(|e| error!("Invalid update path '{}': {}", excerpt(update_path), e));
     // Reason: pointers come from detoasted datums and the palloc'ing builder.
@@ -2204,7 +2204,7 @@ fn jsonb_array_update_multi_row(
     match_value: RawJsonb,
     updates: RawJsonb,
 ) -> TableIterator<'static, (name!(result, RawJsonb),)> {
-    crate::array_ops::validate_match_key(match_key).unwrap_or_else(|e| error!("{}", e));
+    crate::value::validate_match_key(match_key).unwrap_or_else(|e| error!("{}", e));
     // Reason: pointers come from detoasted datums and the palloc'ing builder.
     //
     // TableIterator is a value-per-call SRF: its `next` runs across several
@@ -2549,7 +2549,7 @@ fn jsonb_apply_changeset(doc: RawJsonb, ops: RawJsonb) -> RawJsonb {
         let Some(ops_arr) = ops_value.as_array() else {
             error!(
                 "ops argument must be a JSONB array, got: {}",
-                crate::value_type_name(&ops_value)
+                crate::value::value_type_name(&ops_value)
             );
         };
         if ops_arr.len() > crate::changeset::MAX_CHANGESET_OPS {
@@ -2593,7 +2593,7 @@ fn jsonb_array_contains_id(
     id_key: &str,
     id_value: RawJsonb,
 ) -> bool {
-    crate::array_ops::validate_match_key(id_key).unwrap_or_else(|e| error!("{}", e));
+    crate::value::validate_match_key(id_key).unwrap_or_else(|e| error!("{}", e));
     if !is_object(&data) {
         return false;
     }

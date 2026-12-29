@@ -8,26 +8,30 @@
 use pgrx::prelude::*;
 use pgrx::JsonB;
 use serde_json::Value;
-use std::collections::HashMap;
 
 // Import from other modules
-use crate::find_element_by_match;
-use crate::value_type_name;
+use crate::number::values_equal;
+use crate::value::{
+    find_element_by_match, find_insertion_point, validate_match_key, value_type_name,
+};
 
-/// Validate that `match_key` is non-empty.
-///
-/// # Errors
-/// Returns `Err` if `key` is an empty string.
-// `pub` would surface this through lib.rs's `pub use array_ops::*` glob and
-// trip hidden_glob_reexports on the private import there; pub(crate) is the
-// visibility we actually want.
-#[allow(clippy::redundant_pub_crate)]
-pub(crate) fn validate_match_key(key: &str) -> Result<(), String> {
-    if key.is_empty() {
-        Err("match_key must not be empty".into())
-    } else {
-        Ok(())
-    }
+/// Whether `value` can match an element's key: an object or array never does.
+#[must_use]
+pub const fn is_scalar(value: &Value) -> bool {
+    !matches!(value, Value::Array(_) | Value::Object(_))
+}
+
+/// [`find_element_by_match`] as the functions other than `jsonb_apply_changeset`
+/// have it: only a scalar matches.
+#[must_use]
+pub fn find_element_by_scalar(
+    array: &[Value],
+    match_key: &str,
+    match_value: &Value,
+) -> Option<usize> {
+    is_scalar(match_value)
+        .then(|| find_element_by_match(array, match_key, match_value))
+        .flatten()
 }
 
 /// Update a single element in a JSONB array by matching a key-value predicate
@@ -112,7 +116,7 @@ pub fn jsonb_array_update_where_reference(
     };
 
     // Find matching element using optimized search
-    let match_idx = find_element_by_match(array_items, match_key, &match_val);
+    let match_idx = find_element_by_scalar(array_items, match_key, &match_val);
 
     // Apply update if match found
     if let Some(idx) = match_idx {
@@ -183,39 +187,21 @@ pub fn jsonb_array_update_where_batch_reference(
         error!("updates_array must be a JSONB array")
     };
 
-    // Build hashmap of updates for O(1) lookup
-    let mut update_map: HashMap<i64, &serde_json::Map<String, Value>> =
-        HashMap::with_capacity(updates_list.len());
+    let specs: Vec<_> = updates_list
+        .iter()
+        .filter_map(|spec| Some((spec.get("match_value")?, spec.get("updates")?.as_object()?)))
+        .filter(|(match_value, _)| is_scalar(match_value))
+        .collect();
 
-    for update_spec in updates_list {
-        let Some(spec_obj) = update_spec.as_object() else {
-            continue;
-        }; // Skip malformed specs
-
-        let Some(match_value) = spec_obj
-            .get("match_value")
-            .and_then(serde_json::Value::as_i64)
-        else {
-            continue;
-        };
-
-        let Some(updates_obj) = spec_obj.get("updates").and_then(|v| v.as_object()) else {
-            continue;
-        };
-
-        update_map.insert(match_value, updates_obj);
-    }
-
-    // Single pass through array, apply all matching updates
+    // Every matching element takes the first spec for its key.
     for element in array_items.iter_mut() {
-        if let Some(elem_obj) = element.as_object_mut() {
-            if let Some(elem_id) = elem_obj.get(match_key).and_then(serde_json::Value::as_i64) {
-                if let Some(updates_obj) = update_map.get(&elem_id) {
-                    // Apply updates
-                    for (key, value) in *updates_obj {
-                        elem_obj.insert(key.clone(), value.clone());
-                    }
-                }
+        let Some(id) = element.get(match_key) else {
+            continue;
+        };
+        let spec = specs.iter().find(|(wanted, _)| values_equal(id, wanted));
+        if let (Some((_, updates)), Some(object)) = (spec, element.as_object_mut()) {
+            for (key, value) in *updates {
+                object.insert(key.clone(), value.clone());
             }
         }
     }
@@ -388,6 +374,13 @@ pub fn jsonb_array_delete_where_reference(
 
     validate_match_key(match_key).unwrap_or_else(|e| error!("{}", e));
 
+    if !target_value.is_object() {
+        error!(
+            "target argument must be a JSONB object, got: {}",
+            value_type_name(&target_value)
+        );
+    }
+
     // Navigate to array location
     let Some(array) = target_value.get_mut(array_path) else {
         return JsonB(target_value);
@@ -401,7 +394,7 @@ pub fn jsonb_array_delete_where_reference(
     let match_val = match_value.0;
 
     // Find and remove matching element using optimized search
-    if let Some(idx) = find_element_by_match(array_items, match_key, &match_val) {
+    if let Some(idx) = find_element_by_scalar(array_items, match_key, &match_val) {
         array_items.remove(idx);
     }
 
@@ -514,126 +507,4 @@ pub fn jsonb_array_insert_where_reference(
     }
 
     JsonB(target_value)
-}
-
-/// Find the insertion index to maintain sort order in a sorted array.
-///
-/// Uses binary search (`partition_point`) for O(log n) performance.
-///
-/// # Precondition
-/// The array must already be sorted by `sort_key` in the given `sort_order`.
-/// Calling this on an unsorted array returns an arbitrary but consistent index —
-/// no worse than the previous linear implementation on unsorted data.
-///
-/// # Returns
-/// Index at which `new_val` should be inserted so the array remains sorted.
-#[inline]
-#[must_use]
-pub fn find_insertion_point(
-    array: &[Value],
-    new_val: Option<&Value>,
-    sort_key: &str,
-    sort_order: &str,
-) -> usize {
-    let Some(new_val) = new_val else {
-        return array.len(); // No sort value → append
-    };
-
-    let is_asc = sort_order.eq_ignore_ascii_case("ASC");
-
-    // partition_point returns the first index where the predicate is false.
-    // For ASC: predicate is true while elem_val < new_val (keep scanning).
-    // For DESC: predicate is true while elem_val > new_val (keep scanning).
-    array.partition_point(|elem| {
-        let Some(elem_val) = elem.get(sort_key) else {
-            return true; // Elements without the sort key sort before keyed elements
-        };
-        let ord = compare_values(elem_val, new_val);
-        if is_asc {
-            ord == std::cmp::Ordering::Less
-        } else {
-            ord == std::cmp::Ordering::Greater
-        }
-    })
-}
-
-/// Compare two JSON values for ordering
-#[inline]
-#[must_use]
-pub fn compare_values(a: &Value, b: &Value) -> std::cmp::Ordering {
-    use std::cmp::Ordering;
-
-    match (a, b) {
-        (Value::Number(a_num), Value::Number(b_num)) => {
-            crate::number::compare_numbers(a_num, b_num)
-        }
-        // Strings (includes timestamps)
-        (Value::String(a_str), Value::String(b_str)) => a_str.cmp(b_str),
-        // Booleans
-        (Value::Bool(a_bool), Value::Bool(b_bool)) => a_bool.cmp(b_bool),
-        // Mixed types - define a consistent ordering
-        (Value::Null, _) => Ordering::Less,
-        (_, Value::Null) => Ordering::Greater,
-        (Value::Bool(_), _) => Ordering::Less,
-        (_, Value::Bool(_)) => Ordering::Greater,
-        (Value::Number(_), _) => Ordering::Less,
-        (_, Value::Number(_)) => Ordering::Greater,
-        (Value::String(_), _) => Ordering::Less,
-        (_, Value::String(_)) => Ordering::Greater,
-        _ => Ordering::Equal,
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn test_validate_match_key_empty() {
-        let err = validate_match_key("").unwrap_err();
-        assert!(err.contains("empty"), "error should mention 'empty'");
-    }
-
-    #[test]
-    fn test_validate_match_key_valid() {
-        assert!(validate_match_key("id").is_ok());
-        assert!(validate_match_key("user_id").is_ok());
-    }
-
-    #[test]
-    fn test_binary_search_insertion_correctness() {
-        use serde_json::json;
-
-        // 5-element sorted array
-        let arr: Vec<Value> = vec![
-            json!({"id": 1}),
-            json!({"id": 3}),
-            json!({"id": 5}),
-            json!({"id": 7}),
-            json!({"id": 9}),
-        ];
-
-        // Insert 4 → should go between index 1 (id=3) and index 2 (id=5)
-        let pos = crate::array_ops::find_insertion_point(&arr, Some(&json!(4)), "id", "ASC");
-        assert_eq!(pos, 2, "4 should insert at index 2");
-
-        // Insert 0 → should go at the front
-        let pos = crate::array_ops::find_insertion_point(&arr, Some(&json!(0)), "id", "ASC");
-        assert_eq!(pos, 0, "0 should insert at index 0");
-
-        // Insert 10 → should go at the end
-        let pos = crate::array_ops::find_insertion_point(&arr, Some(&json!(10)), "id", "ASC");
-        assert_eq!(pos, 5, "10 should insert at end");
-
-        // DESC: insert 4 → array [9,7,5,3,1], 4 should go between 5 (idx 2) and 3 (idx 3)
-        let arr_desc: Vec<Value> = vec![
-            json!({"id": 9}),
-            json!({"id": 7}),
-            json!({"id": 5}),
-            json!({"id": 3}),
-            json!({"id": 1}),
-        ];
-        let pos = crate::array_ops::find_insertion_point(&arr_desc, Some(&json!(4)), "id", "DESC");
-        assert_eq!(pos, 3, "4 DESC should insert at index 3");
-    }
 }

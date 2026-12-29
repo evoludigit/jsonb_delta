@@ -17,12 +17,13 @@ What is in place:
   assertions and memory-context checks.
 - **Differential testing**: results are compared with native SQL and with an independent
   safe-Rust implementation of the same functions.
+- **Fuzzing**: the path parser, the changeset engine and the decimal arithmetic are fuzzed every night, and
+  every function is compared with its reference on new random documents.
 - **Dependencies**: `cargo deny` checks advisories, licenses and sources on every pull request, and advisories weekly.
 - **Releases**: each release carries an SBOM signed with Cosign.
 - **Bug Bounty**: Informal program ($50-$500 rewards)
 
-What is not in place: MIRI and memory sanitizers do not run in CI, the existing fuzz targets do
-not yet cover the extension's own code, and releases carry no SLSA provenance.
+What is not in place: MIRI and memory sanitizers do not run in CI, and releases carry no SLSA provenance.
 
 ## For Security Researchers
 

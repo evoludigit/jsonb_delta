@@ -242,8 +242,7 @@ The following are **NOT** covered by this threat model:
 
 ### Immediate
 
-1. Fuzz the path parser and the changeset code
-2. Run a memory checker over the binary JSONB code
+1. Run a memory checker over the binary JSONB code
 
 ### Short-term (v0.4.0)
 

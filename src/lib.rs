@@ -12,12 +12,13 @@
 use pgrx::prelude::*;
 #[cfg(any(test, feature = "pg_test"))]
 use pgrx::JsonB;
+#[cfg(any(test, feature = "pg_test"))]
 use serde_json::Value;
 
 #[cfg(any(test, feature = "pg_test"))]
-use crate::array_ops::validate_match_key;
-#[cfg(any(test, feature = "pg_test"))]
 use crate::depth::{validate_array_index, MAX_JSONB_ARRAY_SIZE};
+#[cfg(any(test, feature = "pg_test"))]
+use crate::value::{validate_match_key, value_type_name};
 
 // Tell pgrx which PostgreSQL versions we support
 pgrx::pg_module_magic!();
@@ -59,6 +60,7 @@ mod depth;
 mod merge;
 mod number;
 pub mod path; // Public for doc tests
+mod value;
 
 // Exported-signature contract test (issue #12). Test-only: it introspects
 // pg_proc under the pgrx test harness, so it is gated like the other pg_test code.
@@ -88,6 +90,7 @@ pub use depth::validate_depth;
 pub use depth::MAX_JSONB_DEPTH;
 pub use merge::*;
 pub use path::*;
+pub use value::{compare_values, deep_merge_recursive, find_insertion_point};
 
 /// Extract ID value from JSONB document
 ///
@@ -244,21 +247,7 @@ fn jsonb_array_contains_id_reference(
     };
 
     // Use optimized search helper
-    find_element_by_match(array, id_key, &id_value.0).is_some()
-}
-
-/// Find the first element whose `match_key` equals `match_value`, comparing
-/// numbers by value as `jsonb` equality does.
-#[inline]
-pub(crate) fn find_element_by_match(
-    array: &[Value],
-    match_key: &str,
-    match_value: &Value,
-) -> Option<usize> {
-    array.iter().position(|elem| {
-        elem.get(match_key)
-            .is_some_and(|v| number::values_equal(v, match_value))
-    })
+    find_element_by_scalar(array, id_key, &id_value.0).is_some()
 }
 
 /// Update a field in a JSONB array element using nested paths
@@ -339,7 +328,7 @@ fn jsonb_delta_array_update_where_path_reference(
         .unwrap_or_else(|e| error!("{}", e));
 
     // Find matching element
-    let match_idx = find_element_by_match(array_items, match_key, &match_val);
+    let match_idx = find_element_by_scalar(array_items, match_key, &match_val);
 
     // Apply update if match found
     if let Some(idx) = match_idx {
@@ -442,16 +431,4 @@ fn jsonb_delta_set_path_reference(target: JsonB, path: &str, value: JsonB) -> Js
         .unwrap_or_else(|e| error!("Failed to set path '{}': {}", path, e));
 
     JsonB(target_value)
-}
-
-/// Helper function to get human-readable type name for error messages
-pub(crate) const fn value_type_name(value: &Value) -> &'static str {
-    match value {
-        Value::Null => "null",
-        Value::Bool(_) => "boolean",
-        Value::Number(_) => "number",
-        Value::String(_) => "string",
-        Value::Array(_) => "array",
-        Value::Object(_) => "object",
-    }
 }

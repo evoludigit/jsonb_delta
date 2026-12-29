@@ -8,9 +8,8 @@ use pgrx::JsonB;
 use serde_json::Value;
 
 // Import from other modules
-use crate::array_ops::validate_match_key;
-use crate::find_element_by_match;
-use crate::value_type_name;
+use crate::array_ops::find_element_by_scalar;
+use crate::value::{deep_merge_recursive, validate_match_key, value_type_name};
 
 /// Merge top-level keys from source JSONB into target JSONB
 ///
@@ -133,7 +132,13 @@ pub fn jsonb_merge_at_path_reference(
     };
 
     // Collect path into owned Vec<String> to avoid lifetime issues
-    let path_vec: Vec<String> = path.iter().flatten().map(ToString::to_string).collect();
+    let path_vec: Vec<String> = path
+        .iter()
+        .map(|key| {
+            key.unwrap_or_else(|| error!("path element is null"))
+                .to_string()
+        })
+        .collect();
 
     // If path is empty, merge at root
     if path_vec.is_empty() {
@@ -389,7 +394,7 @@ pub fn jsonb_smart_patch_array_reference(
     };
 
     // Find matching element using optimized search
-    let match_idx = find_element_by_match(array_items, match_key, &match_val);
+    let match_idx = find_element_by_scalar(array_items, match_key, &match_val);
 
     // Apply update if match found
     if let Some(idx) = match_idx {
@@ -445,38 +450,4 @@ pub fn jsonb_deep_merge_reference(target: JsonB, source: JsonB) -> JsonB {
     crate::validate_depth(&source_val, crate::MAX_JSONB_DEPTH).unwrap_or_else(|e| error!("{}", e));
 
     JsonB(deep_merge_recursive(target_val, source_val))
-}
-
-/// Recursively merge two JSON values
-///
-/// If both are objects, recursively merge their keys.
-/// Otherwise, source value replaces target value.
-#[must_use]
-pub fn deep_merge_recursive(target: Value, source: Value) -> Value {
-    match (target, source) {
-        (Value::Object(mut target_obj), Value::Object(source_obj)) => {
-            use serde_json::map::Entry;
-            for (key, source_value) in source_obj {
-                match target_obj.entry(key) {
-                    Entry::Occupied(mut e) => {
-                        let target_value = e.get_mut();
-                        if target_value.is_object() && source_value.is_object() {
-                            // Recursively merge, taking ownership to avoid clone
-                            *target_value =
-                                deep_merge_recursive(std::mem::take(target_value), source_value);
-                        } else {
-                            // Replace with source
-                            *target_value = source_value;
-                        }
-                    }
-                    Entry::Vacant(e) => {
-                        e.insert(source_value);
-                    }
-                }
-            }
-            Value::Object(target_obj)
-        }
-        // If not both objects, source wins (replaces target)
-        (_, source) => source,
-    }
 }

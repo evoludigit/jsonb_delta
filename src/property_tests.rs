@@ -112,7 +112,7 @@ mod property_tests {
             .collect();
         let new_val = serde_json::json!({ "val": new });
 
-        let pos = crate::array_ops::find_insertion_point(&arr, new_val.get("val"), "val", "ASC");
+        let pos = crate::value::find_insertion_point(&arr, new_val.get("val"), "val", "ASC");
         arr.insert(pos, new_val);
 
         is_sorted_by_val(&arr)

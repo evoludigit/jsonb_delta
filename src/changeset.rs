@@ -21,12 +21,15 @@ use pgrx::prelude::*;
 use pgrx::JsonB;
 use serde_json::{Map, Value};
 
-use crate::array_ops::{find_insertion_point, validate_match_key};
-use crate::depth::{excerpt, min_stored_size, validate_path_length, Allowance};
-use crate::find_element_by_match;
+use crate::depth::{
+    excerpt, min_stored_size, validate_depth, validate_path_length, Allowance, MAX_JSONB_DEPTH,
+};
 use crate::number::{add_numbers, values_equal};
 use crate::path::{ensure_array_capacity, parse_path, set_path_within, PathSegment};
-use crate::{validate_depth, value_type_name, MAX_JSONB_DEPTH};
+use crate::value::{
+    deep_merge_recursive, find_element_by_match, find_insertion_point, validate_match_key,
+    value_type_name,
+};
 
 /// Maximum number of operations accepted in a single changeset (`DoS` guard: bounds the
 /// total work of one call, since the ops array is otherwise attacker-controlled).
@@ -179,7 +182,7 @@ fn apply_merge(
         }
         MergeKind::Deep => {
             // Reuse the audited recursive merger; take() avoids cloning the target subtree.
-            *target = crate::deep_merge_recursive(std::mem::take(target), value.clone());
+            *target = deep_merge_recursive(std::mem::take(target), value.clone());
         }
     }
     Ok(())

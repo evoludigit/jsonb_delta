@@ -26,12 +26,18 @@ jobs:
     name: Benchmark
     uses: ./.github/workflows/benchmark.yml
 
+  fuzz:
+    name: Fuzz
+    uses: ./.github/workflows/fuzz.yml
+    with:
+      seconds: 60
+
   # The one check that `main` requires. It must run even when a job above fails:
   # GitHub accepts a skipped required check.
   ci-ok:
     name: ci-ok
     if: always()
-    needs: [test, lint, benchmark]
+    needs: [test, lint, benchmark, fuzz]
     runs-on: ubuntu-latest
     steps:
       - name: Require every job to have succeeded
