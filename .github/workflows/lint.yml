@@ -22,7 +22,9 @@ jobs:
         run: rustup toolchain install
 
       - name: Check formatting
-        run: cargo fmt --check
+        run: |
+          cargo fmt --check
+          cargo fmt --check --manifest-path fuzz/Cargo.toml
 
       - name: Cache dependencies
         uses: actions/cache@v4
@@ -113,10 +115,10 @@ jobs:
       - name: Lint the shell scripts
         run: git ls-files '*.sh' | xargs shellcheck
 
-      # fuzzing.yml and slsa-provenance.yml are due to be replaced.
+      # slsa-provenance.yml is due to be replaced.
       - name: Lint the workflows
         run: |
-          files="$(git ls-files .github/workflows | grep -vE 'fuzzing|slsa-provenance')"
+          files="$(git ls-files .github/workflows | grep -v slsa-provenance)"
           # shellcheck disable=SC2086  # one argument per file
           docker run --rm -v "$PWD:/repo:ro" -w /repo rhysd/actionlint:1.7.12 $files
 

@@ -1,0 +1,57 @@
+name: Nightly
+
+# Long searches for wrong results and crashes. They are not part of CI: GitHub
+# disables a scheduled workflow, all of its triggers included, when a repository
+# is inactive for 60 days. See "Fuzzing" in TESTING.md to enable it again.
+on:
+  schedule:
+    - cron: '0 2 * * *'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: always
+  # cargo-pgrx must match the pgrx crate pinned in Cargo.toml.
+  PGRX_VERSION: "0.20.1"
+
+jobs:
+  fuzz:
+    name: Fuzz
+    uses: ./.github/workflows/fuzz.yml
+    with:
+      seconds: 1200
+      nightly: true
+
+  references:
+    name: Compare functions with their references
+    runs-on: ubuntu-latest
+    env:
+      # Memory grows with the cases of one run, so there are several runs.
+      JSONB_DELTA_CASES: 10000
+      RUNS: 10
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up pgrx
+        uses: ./.github/actions/setup-pgrx
+        with:
+          pg-version: 19
+          pgrx-version: ${{ env.PGRX_VERSION }}
+
+      # The log is public and the code is in use, so it only says how to see the
+      # failure. The seed decides every document.
+      - name: Compare on documents not tried before
+        run: |
+          log="$RUNNER_TEMP/log"
+          for run in $(seq "$RUNS"); do
+            export JSONB_DELTA_SEED="$GITHUB_RUN_ID$((run * JSONB_DELTA_CASES + 1000000))"
+            if ! cargo pgrx test pg19 property_functions_match >"$log" 2>&1; then
+              echo "FAILED. To see it, run: JSONB_DELTA_SEED=$JSONB_DELTA_SEED" \
+                "JSONB_DELTA_CASES=$JSONB_DELTA_CASES cargo pgrx test pg19 property_functions_match"
+              exit 1
+            fi
+            # Also fails if no test ran.
+            grep -a '^test .*property_functions_match.* ok$' "$log"
+          done

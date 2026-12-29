@@ -11,8 +11,18 @@
 mod tests {
     use pgrx::prelude::*;
 
-    /// Documents checked per property.
-    const CASES: u64 = 300;
+    /// The cases to check per property: 300, or as many as `JSONB_DELTA_CASES`
+    /// says, numbered from `JSONB_DELTA_SEED`. Long runs set both.
+    fn cases() -> std::ops::Range<u64> {
+        let setting = |name, default| {
+            std::env::var(name).map_or(default, |text| {
+                text.parse()
+                    .unwrap_or_else(|_| panic!("{name} must be a whole number, not {text}"))
+            })
+        };
+        let first: u64 = setting("JSONB_DELTA_SEED", 0);
+        first..first + setting("JSONB_DELTA_CASES", 300)
+    }
 
     /// `SplitMix64`: tiny, seedable, and good enough to pick test data.
     struct Rng(u64);
@@ -101,7 +111,7 @@ mod tests {
 
     /// Run `sql`, a boolean over text arguments, for every generated case.
     fn holds(name: &str, sql: &str, mut generate: impl FnMut(&mut Rng) -> Vec<String>) {
-        for seed in 0..CASES {
+        for seed in cases() {
             let args = generate(&mut Rng(seed));
             let datums: Vec<_> = args.iter().map(|a| a.as_str().into()).collect();
             let result = Spi::get_one_with_args::<bool>(sql, &datums).expect("SPI ok");
@@ -360,5 +370,264 @@ mod tests {
             })
             .collect();
         assert!(accepted.is_empty(), "scalars accepted by: {accepted:#?}");
+    }
+
+    /// SQL for a path array, at times with a NULL element.
+    fn path_array(rng: &mut Rng) -> String {
+        let segments: Vec<_> = (0..rng.below(4))
+            .map(|_| rng.pick(&["a", "b", "id", "items", "\"\"", "0", "NULL"]))
+            .collect();
+        format!("{{{}}}", segments.join(","))
+    }
+
+    fn text_path(rng: &mut Rng) -> String {
+        const PATHS: [&str; 14] = [
+            "a",
+            "b",
+            "id",
+            "a.b",
+            "a.b.id",
+            "items",
+            "items[0]",
+            "items[1].v",
+            "items[3].id.a",
+            "a[2]",
+            "[1]",
+            "a..b",
+            "a[",
+            "",
+        ];
+        rng.pick(&PATHS).to_owned()
+    }
+
+    /// Any document, more often one with an array of elements to match.
+    fn any_document(rng: &mut Rng) -> String {
+        match rng.below(8) {
+            0 => value(rng, 3),
+            1 | 2 => object(rng, 3),
+            _ => document_with_items(rng),
+        }
+    }
+
+    fn any_updates(rng: &mut Rng) -> String {
+        match rng.below(8) {
+            0 => value(rng, 2),
+            _ => object(rng, 2),
+        }
+    }
+
+    /// Mostly the name of the array in the generated documents.
+    fn array_key(rng: &mut Rng) -> String {
+        rng.pick(&["items", "items", "items", "items", "other", "a", ""])
+            .to_owned()
+    }
+
+    fn match_key(rng: &mut Rng) -> String {
+        rng.pick(&["id", "id", "id", "id", "v", "a", ""]).to_owned()
+    }
+
+    fn match_value(rng: &mut Rng) -> String {
+        match rng.below(4) {
+            0 => value(rng, 1),
+            _ => rng.pick(&IDS).to_owned(),
+        }
+    }
+
+    fn batch(rng: &mut Rng) -> String {
+        let specs: Vec<_> = (0..rng.below(5))
+            .map(|_| {
+                format!(
+                    r#"{{"match_value":{},"updates":{}}}"#,
+                    rng.pick(&IDS),
+                    any_updates(rng)
+                )
+            })
+            .collect();
+        format!("[{}]", specs.join(","))
+    }
+
+    fn changeset(rng: &mut Rng) -> String {
+        const OPS: [&str; 11] = [
+            "set",
+            "remove",
+            "merge",
+            "deep_merge",
+            "increment",
+            "array_update",
+            "array_update_all",
+            "array_replace",
+            "array_upsert",
+            "array_delete",
+            "array_insert",
+        ];
+        let ops: Vec<_> = (0..rng.below(4))
+            .map(|_| {
+                let op = rng.pick(&OPS);
+                let path = if op.starts_with("array") {
+                    "items".to_owned()
+                } else {
+                    text_path(rng)
+                };
+                format!(
+                    r#"{{"op":"{op}","path":"{path}","value":{},"by":{},"match_key":"id","match_value":{}}}"#,
+                    any_updates(rng),
+                    rng.pick(&SCALARS[3..10]),
+                    rng.pick(&IDS),
+                )
+            })
+            .collect();
+        format!("[{}]", ops.join(","))
+    }
+
+    /// Makes one argument of a call.
+    type Argument = fn(&mut Rng) -> String;
+
+    /// A function that has a reference, how to call it, and its arguments.
+    type Call = (&'static str, &'static str, &'static [Argument]);
+
+    const CALLS: [Call; 16] = [
+        (
+            "jsonb_extract_id",
+            "$1::jsonb, $2",
+            &[any_document, match_key],
+        ),
+        (
+            "jsonb_array_contains_id",
+            "$1::jsonb, $2, $3, $4::jsonb",
+            &[any_document, array_key, match_key, match_value],
+        ),
+        (
+            "jsonb_array_update_where",
+            "$1::jsonb, $2, $3, $4::jsonb, $5::jsonb",
+            &[any_document, array_key, match_key, match_value, any_updates],
+        ),
+        (
+            "jsonb_array_update_where_batch",
+            "$1::jsonb, $2, $3, $4::jsonb",
+            &[any_document, array_key, match_key, batch],
+        ),
+        (
+            "jsonb_array_update_multi_row",
+            "ARRAY[$1::jsonb, $2::jsonb], $3, $4, $5::jsonb, $6::jsonb",
+            &[
+                any_document,
+                any_document,
+                array_key,
+                match_key,
+                match_value,
+                any_updates,
+            ],
+        ),
+        (
+            "jsonb_array_delete_where",
+            "$1::jsonb, $2, $3, $4::jsonb",
+            &[any_document, array_key, match_key, match_value],
+        ),
+        (
+            "jsonb_array_insert_where",
+            "$1::jsonb, $2, $3::jsonb, nullif($4, ''), nullif($5, '')",
+            &[any_document, array_key, any_updates, match_key, |rng| {
+                rng.pick(&["ASC", "DESC", "desc", ""]).to_owned()
+            }],
+        ),
+        (
+            "jsonb_delta_array_update_where_path",
+            "$1::jsonb, $2, $3, $4::jsonb, $5, $6::jsonb",
+            &[
+                any_document,
+                array_key,
+                match_key,
+                match_value,
+                text_path,
+                any_updates,
+            ],
+        ),
+        (
+            "jsonb_delta_set_path",
+            "$1::jsonb, $2, $3::jsonb",
+            &[any_document, text_path, any_updates],
+        ),
+        (
+            "jsonb_merge_shallow",
+            "$1::jsonb, $2::jsonb",
+            &[any_document, any_updates],
+        ),
+        (
+            "jsonb_merge_at_path",
+            "$1::jsonb, $2::jsonb, $3::text[]",
+            &[any_document, any_updates, path_array],
+        ),
+        (
+            "jsonb_smart_patch_scalar",
+            "$1::jsonb, $2::jsonb",
+            &[any_document, any_updates],
+        ),
+        (
+            "jsonb_smart_patch_nested",
+            "$1::jsonb, $2::jsonb, $3::text[]",
+            &[any_document, any_updates, path_array],
+        ),
+        (
+            "jsonb_smart_patch_array",
+            "$1::jsonb, $2::jsonb, $3, $4, $5::jsonb",
+            &[any_document, any_updates, array_key, match_key, match_value],
+        ),
+        (
+            "jsonb_deep_merge",
+            "$1::jsonb, $2::jsonb",
+            &[any_document, any_updates],
+        ),
+        (
+            "jsonb_apply_changeset",
+            "$1::jsonb, $2::jsonb",
+            &[any_document, changeset],
+        ),
+    ];
+
+    /// The result of a call as text, or that it raises an error. The wording may
+    /// differ: a function and its reference check their arguments in another order.
+    const OUTCOME: &str = "
+        CREATE FUNCTION pg_temp.outcome(call text, args text[]) RETURNS text
+        LANGUAGE plpgsql AS $$
+        DECLARE outcome text;
+        BEGIN
+            FOR i IN 1..cardinality(args) LOOP
+                call := replace(call, '$' || i, quote_nullable(args[i]));
+            END LOOP;
+            EXECUTE 'SELECT string_agg(r::text, chr(10)) FROM ' || call || ' r' INTO outcome;
+            RETURN coalesce(outcome, 'NULL');
+        EXCEPTION WHEN OTHERS THEN
+            RETURN 'ERROR';
+        END $$";
+
+    /// The first case, if any, where a function and its reference differ.
+    fn first_difference((name, parameters, arguments): &Call) -> Option<String> {
+        cases().find_map(|seed| {
+            let mut rng = Rng(seed);
+            let args: Vec<_> = arguments.iter().map(|make| make(&mut rng)).collect();
+            let outcome = |function: &str| {
+                Spi::get_one_with_args::<String>(
+                    "SELECT pg_temp.outcome($1, $2)",
+                    &[
+                        format!("{function}({parameters})").into(),
+                        args.clone().into(),
+                    ],
+                )
+                .expect("SPI ok")
+                .expect("not NULL")
+            };
+            let (shipped, reference) = (outcome(name), outcome(&format!("{name}_reference")));
+            (shipped != reference).then(|| {
+                format!("{name}, case {seed}: {args:?}\n  gives {shipped}\n  not   {reference}")
+            })
+        })
+    }
+
+    /// The functions work on the binary format; their references, on parsed JSON.
+    #[pg_test]
+    fn property_functions_match_their_references() {
+        Spi::run(OUTCOME).expect("SPI ok");
+        let differences: Vec<_> = CALLS.iter().filter_map(first_difference).collect();
+        assert!(differences.is_empty(), "\n{}", differences.join("\n"));
     }
 }

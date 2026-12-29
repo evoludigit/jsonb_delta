@@ -145,6 +145,10 @@ SELECT jsonb_array_update_where(
 
 **Description**: Batch update multiple elements in a JSONB array.
 
+`updates_array` holds objects with a `match_value` and an `updates` object. Every element with a matching key
+is updated, not only the first. If two entries have the same `match_value`, the first one applies. An entry
+without both fields is ignored.
+
 **Properties**: `IMMUTABLE STRICT PARALLEL SAFE`
 
 **Performance**: single-pass over the array instead of one pass per update.
@@ -163,8 +167,8 @@ SELECT jsonb_array_update_where_batch(
     'items',
     'id',
     '[
-        {"id": 1, "qty": 7},
-        {"id": 3, "qty": 8}
+        {"match_value": 1, "updates": {"qty": 7}},
+        {"match_value": 3, "updates": {"qty": 8}}
     ]'::jsonb
 );
 -- Result: {"items": [{"id": 1, "qty": 7}, {"id": 2, "qty": 10}, {"id": 3, "qty": 8}]}
@@ -628,6 +632,12 @@ The other functions copy what they do not change without descending into it, and
 ### Path Length
 
 A path may have at most **1,000 segments**, whether given as text or as an array. Longer ones return an error: `Invalid path: path has more than 1000 segments`.
+
+### Matching Elements
+
+`match_value` is compared with the element's `match_key` as `jsonb` equality does: `1` matches `1.0`, but not
+`"1"`. It should be a string, number, boolean or `null`. An array or object matches nothing, except in
+`jsonb_apply_changeset`, which compares it by value.
 
 ### NULL Arguments
 

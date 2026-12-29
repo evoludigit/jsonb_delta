@@ -1,0 +1,74 @@
+name: Fuzz
+
+# Called by CI for a short run and by the nightly workflow for a long one.
+on:
+  workflow_call:
+    inputs:
+      seconds:
+        description: How long to run each target
+        type: number
+        required: true
+      nightly:
+        description: Keep the inputs found, and do not show what failed
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: always
+  CARGO_FUZZ_VERSION: "0.13.2"
+  FUZZ_TOOLCHAIN: nightly-2026-12-01
+
+jobs:
+  fuzz:
+    name: ${{ matrix.target }}
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        target: [path, changeset, number]
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install Rust nightly
+        run: rustup toolchain install "$FUZZ_TOOLCHAIN" --profile minimal
+
+      - name: Cache cargo-fuzz
+        id: cargo-fuzz
+        uses: actions/cache@v4
+        with:
+          path: ~/.cargo/bin/cargo-fuzz
+          key: ${{ runner.os }}-cargo-fuzz-${{ env.CARGO_FUZZ_VERSION }}
+
+      - name: Install cargo-fuzz
+        if: steps.cargo-fuzz.outputs.cache-hit != 'true'
+        run: cargo install --locked cargo-fuzz --version "$CARGO_FUZZ_VERSION"
+
+      - name: Restore the inputs found so far
+        uses: actions/cache/restore@v4
+        with:
+          path: fuzz/corpus
+          key: fuzz-corpus-${{ matrix.target }}-${{ github.run_id }}
+          restore-keys: fuzz-corpus-${{ matrix.target }}-
+
+      - name: Fuzz
+        env:
+          FUZZ_HIDE_FAILURE: ${{ inputs.nightly && '1' || '' }}
+          SECONDS_PER_TARGET: ${{ inputs.seconds }}
+          TARGET: ${{ matrix.target }}
+        run: ./scripts/fuzz.sh "$SECONDS_PER_TARGET" "$TARGET"
+
+      - name: Drop inputs that add nothing
+        if: inputs.nightly
+        env:
+          TARGET: ${{ matrix.target }}
+        run: cargo "+$FUZZ_TOOLCHAIN" fuzz cmin "$TARGET" > /dev/null 2>&1
+
+      - name: Save the inputs found
+        if: inputs.nightly
+        uses: actions/cache/save@v4
+        with:
+          path: fuzz/corpus
+          key: fuzz-corpus-${{ matrix.target }}-${{ github.run_id }}

@@ -62,6 +62,7 @@ test-upgrade:
 check:
     @echo "→ Checking formatting..."
     @cargo fmt --check
+    @cargo fmt --check --manifest-path fuzz/Cargo.toml
     @echo "→ Running clippy..."
     @cargo clippy --all-targets -- -D warnings
     @echo "→ Checking dependencies and API documentation..."
@@ -73,6 +74,7 @@ check:
 fix:
     @echo "→ Fixing formatting..."
     @cargo fmt
+    @cargo fmt --manifest-path fuzz/Cargo.toml
     @echo "→ Fixing clippy warnings..."
     @cargo clippy --fix --allow-dirty --allow-staged
     @echo "✅ Fixes applied"

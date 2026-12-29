@@ -27,6 +27,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Release tarballs load on systems as old as Debian 12. Those of 0.4.1 need glibc
   2.39.
 
+- `jsonb_apply_changeset` inserts an element whose `sort_key` is null before the
+  elements where it is null too, as it does for other equal values and as
+  `jsonb_array_insert_where` does. It inserted it after them.
+- The example of `jsonb_array_update_where_batch` in the documentation used a
+  format that the function ignores.
+
 ### Changed
 
 - Malformed paths raise an error (#29). `a[1`, `a.`, `.a`, `a.[0]`, `a[0]b` and

@@ -214,6 +214,39 @@ psql -d test_jsonb_delta -f test/smoke_test_v0.1.0.sql
 
 ---
 
+### 5. Fuzzing
+
+**Location**: `fuzz/`
+
+**Purpose**: Find crashes and wrong results on input nobody thought of. The targets compile the shipped
+files that do not need PostgreSQL:
+
+| Target | Covers |
+|---|---|
+| `path` | `src/path.rs`: parsing a path, setting a value at it |
+| `changeset` | `src/changeset.rs` and what it uses: every operation, on generated documents |
+| `number` | `src/number.rs`: comparing and adding decimals |
+
+**Run**:
+
+```bash
+cargo install --locked cargo-fuzz --version 0.13.2
+rustup toolchain install nightly-2026-12-01 --profile minimal
+scripts/fuzz.sh              # every target, 60 seconds each
+scripts/fuzz.sh 600 path     # one target, 10 minutes
+```
+
+The code in `src/binary.rs` runs only inside a server, so a test compares it with the reference
+implementations on random documents instead. A failure names the case; more cases, or other ones:
+
+```bash
+JSONB_DELTA_CASES=5000 JSONB_DELTA_SEED=1000000 cargo pgrx test pg19 property_functions_match
+```
+
+CI runs both briefly, and `.github/workflows/nightly.yml` runs both for longer. The nightly log is public, so
+it does not show what failed, only the command that does. GitHub disables that workflow after 60 days without
+activity in the repository; `gh workflow enable nightly.yml` enables it again.
+
 ## Running Tests
 
 ### Using `just` (Recommended)
