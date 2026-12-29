@@ -9,7 +9,7 @@ use super::builder::Builder;
 use super::datum::RawJsonb;
 use super::value::{Array, Kind, Object, Value};
 use crate::depth::excerpt;
-use crate::value::validate_match_key;
+use crate::value::{is_ascending, validate_match_key};
 
 /// Rebuild `doc`, with `edit` pushing the elements of the array at `path`.
 ///
@@ -277,6 +277,7 @@ fn jsonb_array_insert_where(
     let (target, array_path, new_element) = (target?, array_path?, new_element?);
     let doc = target.require_object("target");
     let new = new_element.root();
+    let is_ascending = is_ascending(sort_order).unwrap_or_else(|e| error!("{}", e));
 
     match doc.get(array_path.as_bytes()) {
         None => {
@@ -298,7 +299,7 @@ fn jsonb_array_insert_where(
         Some(_) => Some(rebuild_array(doc, array_path, |out, array| {
             let elements: Vec<_> = array.iter().collect();
             let position = sort_key
-                .and_then(|key| sorted_position(&elements, new, key, sort_order))
+                .and_then(|key| sorted_position(&elements, new, key, is_ascending))
                 .unwrap_or(elements.len());
             let (before, after) = elements.split_at(position);
             for element in before.iter().chain([&new]).chain(after) {
@@ -315,10 +316,9 @@ fn sorted_position(
     elements: &[Value],
     new: Value,
     sort_key: &str,
-    sort_order: Option<&str>,
+    is_ascending: bool,
 ) -> Option<usize> {
     let new = new.as_object()?.get(sort_key.as_bytes())?;
-    let is_ascending = sort_order.is_none_or(|order| order.eq_ignore_ascii_case("ASC"));
     Some(elements.partition_point(|element| {
         let value = element
             .as_object()

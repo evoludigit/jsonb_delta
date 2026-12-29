@@ -3,6 +3,7 @@
 //! Like `changeset`, `depth`, `number` and `path`, this module does not depend on
 //! `PostgreSQL`: the fuzz targets in `fuzz/` compile these files without a server.
 
+use crate::depth::excerpt;
 use serde_json::Value;
 
 use crate::number::{compare_numbers, values_equal};
@@ -45,12 +46,28 @@ pub fn find_element_by_match(
     })
 }
 
+/// Whether a `sort_order` argument means ascending, which is the default.
+///
+/// # Errors
+/// Returns an error if it is neither `ASC` nor `DESC`, in any case.
+pub fn is_ascending(sort_order: Option<&str>) -> Result<bool, String> {
+    match sort_order {
+        None => Ok(true),
+        Some(order) if order.eq_ignore_ascii_case("ASC") => Ok(true),
+        Some(order) if order.eq_ignore_ascii_case("DESC") => Ok(false),
+        Some(order) => Err(format!(
+            "sort_order must be 'ASC' or 'DESC', got: '{}'",
+            excerpt(order)
+        )),
+    }
+}
+
 /// Find the insertion index to maintain sort order in a sorted array.
 ///
 /// Uses binary search (`partition_point`) for O(log n) performance.
 ///
 /// # Precondition
-/// The array must already be sorted by `sort_key` in the given `sort_order`.
+/// The array must already be sorted by `sort_key` in the given direction.
 /// Calling this on an unsorted array returns an arbitrary but consistent index —
 /// no worse than the previous linear implementation on unsorted data.
 ///
@@ -62,13 +79,11 @@ pub fn find_insertion_point(
     array: &[Value],
     new_val: Option<&Value>,
     sort_key: &str,
-    sort_order: &str,
+    is_ascending: bool,
 ) -> usize {
     let Some(new_val) = new_val else {
         return array.len(); // No sort value → append
     };
-
-    let is_asc = sort_order.eq_ignore_ascii_case("ASC");
 
     // partition_point returns the first index where the predicate is false.
     // For ASC: predicate is true while elem_val < new_val (keep scanning).
@@ -78,7 +93,7 @@ pub fn find_insertion_point(
             return true; // Elements without the sort key sort before keyed elements
         };
         let ord = compare_values(elem_val, new_val);
-        if is_asc {
+        if is_ascending {
             ord == std::cmp::Ordering::Less
         } else {
             ord == std::cmp::Ordering::Greater
@@ -176,15 +191,15 @@ mod tests {
         ];
 
         // Insert 4 → should go between index 1 (id=3) and index 2 (id=5)
-        let pos = find_insertion_point(&arr, Some(&json!(4)), "id", "ASC");
+        let pos = find_insertion_point(&arr, Some(&json!(4)), "id", true);
         assert_eq!(pos, 2, "4 should insert at index 2");
 
         // Insert 0 → should go at the front
-        let pos = find_insertion_point(&arr, Some(&json!(0)), "id", "ASC");
+        let pos = find_insertion_point(&arr, Some(&json!(0)), "id", true);
         assert_eq!(pos, 0, "0 should insert at index 0");
 
         // Insert 10 → should go at the end
-        let pos = find_insertion_point(&arr, Some(&json!(10)), "id", "ASC");
+        let pos = find_insertion_point(&arr, Some(&json!(10)), "id", true);
         assert_eq!(pos, 5, "10 should insert at end");
 
         // DESC: insert 4 → array [9,7,5,3,1], 4 should go between 5 (idx 2) and 3 (idx 3)
@@ -195,7 +210,7 @@ mod tests {
             json!({"id": 3}),
             json!({"id": 1}),
         ];
-        let pos = find_insertion_point(&arr_desc, Some(&json!(4)), "id", "DESC");
+        let pos = find_insertion_point(&arr_desc, Some(&json!(4)), "id", false);
         assert_eq!(pos, 3, "4 DESC should insert at index 3");
     }
 

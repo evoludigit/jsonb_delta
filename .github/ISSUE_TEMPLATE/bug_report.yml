@@ -8,6 +8,8 @@ body:
       value: |
         Thanks for taking the time to report a bug! Please fill out this form as completely as possible.
 
+        **Does it crash the server, corrupt data or read memory it should not?** Please do not report that here, but [privately](https://github.com/evoludigit/jsonb_delta/security/advisories/new).
+
   - type: checkboxes
     id: checks
     attributes:
@@ -16,7 +18,7 @@ body:
       options:
         - label: I have searched existing issues and confirmed this is not a duplicate
           required: true
-        - label: I have read the [troubleshooting guide](https://github.com/fraiseql/jsonb_delta/blob/main/docs/troubleshooting.md)
+        - label: I have read the [troubleshooting guide](https://github.com/evoludigit/jsonb_delta/blob/main/docs/troubleshooting.md)
           required: true
 
   - type: textarea
@@ -62,7 +64,7 @@ body:
     attributes:
       label: jsonb_delta Version
       description: Run `SELECT extversion FROM pg_extension WHERE extname = 'jsonb_delta';`
-      placeholder: "0.3.2"
+      placeholder: "0.0.0"
     validations:
       required: true
 
@@ -72,12 +74,11 @@ body:
       label: PostgreSQL Version
       description: Run `SELECT version();` to find your version
       options:
+        - PostgreSQL 19
         - PostgreSQL 18
         - PostgreSQL 17
         - PostgreSQL 16
         - PostgreSQL 15
-        - PostgreSQL 14
-        - PostgreSQL 13
         - Other (please specify in additional context)
     validations:
       required: true
@@ -114,6 +115,5 @@ body:
       description: How does this bug affect you?
       options:
         - label: Blocks production use
-        - label: Causes data corruption
         - label: Performance regression
         - label: Minor inconvenience

@@ -1,108 +1,49 @@
-# Security Documentation
+# Security
 
-This directory contains all security-related documentation for jsonb_delta.
+To report a vulnerability, see [SECURITY.md](../../SECURITY.md). The [threat model](threat-model.md) says what could go
+wrong and what prevents it.
 
-## Quick Links
+## What is checked
 
-- **[Vulnerability Disclosure](../../SECURITY.md)** - How to report security issues
-- **[Threat Model](threat-model.md)** - STRIDE analysis of attack vectors
-- **[SBOM Process](sbom.md)** - Software Bill of Materials generation
+| What | How | When |
+|---|---|---|
+| Results are right | On random documents, every function is compared with a second implementation without `unsafe` (for `jsonb_apply_changeset`, only its conversions are implemented twice), and many also with native SQL | Every pull request ([test.yml](../../.github/workflows/test.yml)), and more documents every night ([nightly.yml](../../.github/workflows/nightly.yml)) |
+| Memory is used correctly | The tests run on PostgreSQL 15–19 servers built with assertions | Every pull request ([test.yml](../../.github/workflows/test.yml)) |
+| | They also run in a server under Valgrind | Every night ([nightly.yml](../../.github/workflows/nightly.yml)) |
+| `unsafe` code stays where it is | In code that ships, the compiler refuses it outside three files in `src/binary/` | Every build |
+| Hostile input does no harm | The path parser, changesets and decimal arithmetic are fuzzed | Every pull request, briefly ([fuzz.yml](../../.github/workflows/fuzz.yml)), and every night |
+| Dependencies are sound | `cargo deny` checks advisories, licenses and sources | Every pull request ([lint.yml](../../.github/workflows/lint.yml)); advisories also weekly ([weekly.yml](../../.github/workflows/weekly.yml)) |
+| Workflows are safe | `zizmor` checks them, and that third-party actions are pinned to a commit | Every pull request ([lint.yml](../../.github/workflows/lint.yml)) |
+| Releases are ours | Tarballs carry a signed statement of origin: see [Verifying a release](../quick-start.md#verifying-a-release) | Every release ([release.yml](../../.github/workflows/release.yml)) |
+| What a release contains | It has a signed [software bill of materials](sbom.md) | Every release ([sbom-generation.yml](../../.github/workflows/sbom-generation.yml)) |
 
-## Security Posture
+There has been no external security audit. MIRI is not used: it cannot run the C code of PostgreSQL.
 
-What is in place:
+## Using it safely
 
-- **Memory safety**: Rust, with `unsafe` confined to three files in `src/binary/`, which read and write
-  PostgreSQL's binary JSONB format. CI runs the full test suite on PostgreSQL 15-19 servers built with
-  assertions and memory-context checks.
-- **Differential testing**: results are compared with native SQL and with an independent
-  safe-Rust implementation of the same functions.
-- **Fuzzing**: the path parser, the changeset engine and the decimal arithmetic are fuzzed every night, and
-  every function is compared with its reference on new random documents.
-- **Dependencies**: `cargo deny` checks advisories, licenses and sources on every pull request, and advisories weekly.
-- **Releases**: each release carries an SBOM signed with Cosign. From 0.5.0 on, the tarballs carry signed
-  provenance: see [Verifying a release](../quick-start.md#verifying-a-release).
-- **Memory checks**: the SQL tests run in a server under Valgrind every night.
-- **Workflows**: every third-party action is pinned to a commit, and `zizmor` checks that in CI.
-- **Bug Bounty**: Informal program ($50-$500 rewards)
+**Set a time limit for statements that come from outside.** All functions that walk a document obey it:
 
-What is not in place: MIRI does not run in CI. It cannot run the C code of PostgreSQL.
-
-## For Security Researchers
-
-- **Bug Bounty**: See [SECURITY.md](../../SECURITY.md#bug-bounty-program-informal)
-- **Scope**: Memory safety, DoS, SQL injection, privilege escalation
-- **Rewards**: $50-$500 + Hall of Fame + swag
-
-## For Users
-
-### Best Practices
-
-1. **Use least privilege**:
-
-   ```sql
-   GRANT EXECUTE ON FUNCTION jsonb_merge_shallow TO app_user;
-   REVOKE ALL ON TABLE source_table FROM app_user;
-   ```
-
-2. **Set resource limits**:
-
-   ```sql
-   ALTER ROLE app_user SET statement_timeout = '5s';
-   ALTER ROLE app_user SET work_mem = '64MB';
-   ```
-
-3. **Enable audit logging** (for sensitive data):
-
-   ```sql
-   CREATE TABLE audit_log (
-       ts TIMESTAMPTZ DEFAULT NOW(),
-       operation TEXT,
-       old_value JSONB,
-       new_value JSONB
-   );
-   ```
-
-4. **Keep dependencies updated**:
-
-   ```bash
-   cargo update
-   cargo audit
-   cargo pgrx install
-   ```
-
-## For Developers
-
-### Security Testing
-
-```bash
-# Full test suite on an assertion-enabled server
-cargo pgrx test pg19
-
-# Security audit
-cargo audit
-
-# Container scanning
-docker build -t jsonb_delta:test .
-trivy image jsonb_delta:test
+<!-- not run: roles belong to the whole server -->
+```sql
+ALTER ROLE app_user SET statement_timeout = '5s';
 ```
 
-### CI/CD Security Checks
+**Permissions are those of the tables.** The functions run with the rights of the caller and see only their arguments.
+As with any function in PostgreSQL, everyone may call them. To restrict that:
 
-- **Every PR**: full test suite, strict clippy, dependency audit
-- **On release**: SBOM generation and signing
+<!-- not run: roles belong to the whole server -->
+```sql
+REVOKE EXECUTE ON FUNCTION jsonb_apply_changeset(jsonb, jsonb) FROM PUBLIC;
+GRANT EXECUTE ON FUNCTION jsonb_apply_changeset(jsonb, jsonb) TO app_user;
+```
 
-## Compliance
+**Do not let users choose paths or operations.** Values can come from anywhere, but someone who controls a path or a
+changeset can change any part of the document:
 
-jsonb_delta complies with:
+```sql
+PREPARE rename(integer, jsonb, text) AS
+    SELECT jsonb_array_update_where($2, 'items', 'id', to_jsonb($1), jsonb_build_object('name', $3));
 
-- 🇺🇸 **US Executive Order 14028** (SBOM requirement)
-- 🇪🇺 **EU NIS2 Directive** & **Cyber Resilience Act**
-- 💳 **PCI-DSS 4.0** Requirement 6.3.2 (component inventory)
-- 🌐 **ISO 27001:2022** Control 5.21 (supply chain security)
-- **NIST SP 800-161** (cyber supply chain risk management)
-
-## Contact
-
-- **Security issues**: [GitHub Security Advisories](https://github.com/evoludigit/jsonb_delta/security/advisories/new)
-- **Questions**: <security@evolution-digitale.fr>
+EXECUTE rename(1, '{"items": [{"id": 1, "name": "Old"}]}', 'New", "admin": "true');
+-- Result: {"items": [{"id": 1, "name": "New\", \"admin\": \"true"}]}
+```

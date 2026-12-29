@@ -13,9 +13,9 @@ failures=0
 expect() {
   local want="$1" name="$2" got=pass
   : >"$tree/sql/jsonb_delta--1.2.3.sql"
-  : >"$tree/docs/API.md"
+  : >"$tree/docs/api-reference.md"
   for f in $3; do echo "CREATE  FUNCTION \"$f\"(" >>"$tree/sql/jsonb_delta--1.2.3.sql"; done
-  for f in $4; do echo "### $f" >>"$tree/docs/API.md"; done
+  for f in $4; do echo "### $f" >>"$tree/docs/api-reference.md"; done
   "$script" "$tree" >/dev/null 2>&1 || got=fail
   if [[ "$got" == "$want" ]]; then
     echo "ok: $name"

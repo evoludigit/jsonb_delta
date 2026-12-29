@@ -94,6 +94,14 @@ jobs:
             fi
           done
 
+      - name: Run the examples in the documentation
+        run: |
+          PG_PORT=$(sudo pg_lsclusters -h | grep "^${{ matrix.pg-version }} main" | awk '{print $3}')
+          # The postgres user may not read the checkout, so connect as this one.
+          sudo -u postgres createuser -p "$PG_PORT" --superuser "$USER"
+          PGPORT="$PG_PORT" ./scripts/check_doc_examples.py \
+            README.md SECURITY.md TESTING.md docs/*.md docs/security/*.md
+
       - name: Test databases that are not UTF-8
         run: |
           PG_PORT=$(sudo pg_lsclusters -h | grep "^${{ matrix.pg-version }} main" | awk '{print $3}')

@@ -19,8 +19,8 @@ use crate::depth::{validate_array_index, MAX_JSONB_ARRAY_SIZE};
 use crate::number::values_equal;
 use crate::path::{parse_path, set_path, PathSegment};
 use crate::value::{
-    deep_merge_recursive, find_element_by_match, find_insertion_point, validate_match_key,
-    value_type_name,
+    deep_merge_recursive, find_element_by_match, find_insertion_point, is_ascending,
+    validate_match_key, value_type_name,
 };
 
 /// Whether `value` can match an element's key: an object or array never does.
@@ -257,6 +257,8 @@ fn jsonb_array_insert_where_reference(
     let mut target_value: Value = target.0;
     let new_elem = new_element.0;
 
+    let is_ascending = is_ascending(sort_order).unwrap_or_else(|e| error!("{}", e));
+
     // Get or create array at path
     let Some(target_obj) = target_value.as_object_mut() else {
         error!(
@@ -280,8 +282,7 @@ fn jsonb_array_insert_where_reference(
     if let Some(key) = sort_key {
         // Find insertion point to maintain sort order
         let new_sort_val = new_elem.get(key);
-        let order = sort_order.unwrap_or("ASC");
-        let insert_pos = find_insertion_point(array_items, new_sort_val, key, order);
+        let insert_pos = find_insertion_point(array_items, new_sort_val, key, is_ascending);
         array_items.insert(insert_pos, new_elem);
     } else {
         // No sort - append to end
@@ -597,6 +598,12 @@ fn jsonb_delta_array_update_where_path_reference(
     // Parse the update path
     let update_segments = parse_path(update_path)
         .unwrap_or_else(|e| error!("Invalid update path '{}': {}", update_path, e));
+    if matches!(update_segments[0], PathSegment::Index(_)) {
+        error!(
+            "Invalid update path '{}': it must start with a key",
+            update_path
+        );
+    }
 
     // Navigate to array location (single level for now)
     let Some(array) = target_value.get_mut(array_key) else {
@@ -652,12 +659,26 @@ fn jsonb_delta_array_update_where_path_reference(
         }
 
         // Set the final value
-        if let Some(PathSegment::Key(final_key)) = update_segments.last() {
-            if !current.is_object() {
-                *current = Value::Object(serde_json::Map::new());
+        match update_segments.last().unwrap() {
+            PathSegment::Key(final_key) => {
+                if !current.is_object() {
+                    *current = Value::Object(serde_json::Map::new());
+                }
+                let obj = current.as_object_mut().unwrap();
+                obj.insert(final_key.clone(), update_value.0);
             }
-            let obj = current.as_object_mut().unwrap();
-            obj.insert(final_key.clone(), update_value.0);
+            PathSegment::Index(idx) => {
+                validate_array_index(*idx, MAX_JSONB_ARRAY_SIZE)
+                    .unwrap_or_else(|e| error!("{}", e));
+                if !current.is_array() {
+                    *current = Value::Array(Vec::new());
+                }
+                let arr = current.as_array_mut().unwrap();
+                while arr.len() <= *idx {
+                    arr.push(Value::Null);
+                }
+                arr[*idx] = update_value.0;
+            }
         }
     }
 

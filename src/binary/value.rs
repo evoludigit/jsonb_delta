@@ -305,12 +305,6 @@ impl<'a> Object<'a> {
 pub struct Array<'a>(Container<'a>);
 
 impl<'a> Array<'a> {
-    pub fn get(self, index: usize) -> Option<Value<'a>> {
-        let index = u32::try_from(index).ok()?;
-        // SAFETY: the container is a live array.
-        unsafe { Container::found(pg_sys::getIthJsonbValueFromContainer(self.0.raw, index)) }
-    }
-
     pub fn iter(self) -> impl Iterator<Item = Value<'a>> {
         let mut walk = self.0.walk();
         std::iter::from_fn(move || {

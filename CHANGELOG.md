@@ -23,10 +23,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   turned into `null`, and trailing zeros were dropped (`1.50` became `1.5`).
   **Documents already written through this function keep the altered values**;
   recompute them from their source tables.
+- `jsonb_delta_array_update_where_path` sets the value when the path ends in an
+  array index, such as `tags[0]`. It left the value out without an error. A path
+  that starts with an index, such as `[0]`, raises an error.
 - `jsonb_array_update_where_batch` refuses a scalar `updates_array` instead of
   returning the document unchanged.
 - `statement_timeout` and `pg_cancel_backend` now stop every function that walks
   a document. Before, a call ran to its end whatever the timeout.
+- Release tarballs no longer change the owner of system directories. Extracting
+  one of an earlier release at `/` as root gave `/`, `/usr` and others to user
+  1001 of the build machine. To check: `stat -c '%u:%g %n' / /usr /usr/lib`. To
+  repair: `chown root:root` on each directory of the archive, and on its files.
 - Release tarballs load on systems as old as Debian 12. Those of 0.4.1 need glibc
   2.39.
 
@@ -35,6 +42,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `jsonb_array_insert_where` does. It inserted it after them.
 - The example of `jsonb_array_update_where_batch` in the documentation used a
   format that the function ignores.
+- The documentation has one page for each subject, and CI runs its examples. Many
+  did not work, or described functions differently from what they do.
 
 ### Changed
 
@@ -54,6 +63,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `jsonb_delta_array_update_where_path` accept new values nested deeper than
   1,000 levels. The limit remains for `jsonb_apply_changeset` and for the
   `source` of `jsonb_deep_merge`, which recurse (#30).
+- A `sort_order` other than `ASC` and `DESC` raises an error. It meant `DESC`. In
+  `jsonb_apply_changeset`, so does a `sort_key` or `sort_order` that is not a
+  string; it was ignored.
 - Error messages quote at most 100 characters of a path, and name the type found
   wherever an object is required.
 - `jsonb_array_update_where_batch` looks updates up by key instead of scanning

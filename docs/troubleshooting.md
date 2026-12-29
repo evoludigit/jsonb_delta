@@ -1,632 +1,143 @@
-# Troubleshooting Guide
+# Troubleshooting
 
-Common issues and solutions for jsonb_delta PostgreSQL extension.
+## Installing
 
----
+### `could not open extension control file`
 
-## Table of Contents
-
-- [Installation Issues](#installation-issues)
-- [Extension Loading Problems](#extension-loading-problems)
-- [Function Errors](#function-errors)
-- [Performance Issues](#performance-issues)
-- [Version Conflicts](#version-conflicts)
-- [Debugging Tips](#debugging-tips)
-
----
-
-## Installation Issues
-
-### Problem: `cargo pgrx install` fails with "pgrx not initialized"
-
-**Symptom:**
+PostgreSQL does not find the extension in its own directories. The files were installed for another PostgreSQL version,
+or for another installation on the same machine. Compare the directory in the message with the one of the `pg_config` you
+installed with:
 
 ```bash
-$ cargo pgrx install
-Error: pgrx not initialized
+/usr/lib/postgresql/18/bin/pg_config --sharedir
 ```
 
-**Solution:**
+Then install again with that version's tarball, or with `--pg-config` as shown in the
+[quick start](quick-start.md#from-source).
+
+### `permission denied for language c`
+
+`CREATE EXTENSION` was run by a user who is not a superuser. PostgreSQL only lets superusers create functions written in
+a compiled language.
+
+### `$PGRX_HOME does not exist`, or `cargo-pgrx` and `pgrx` versions that differ
+
+Building needs `cargo pgrx init` once, and the exact version of `cargo-pgrx` that `Cargo.toml` names for `pgrx`:
 
 ```bash
-# Initialize pgrx (one-time setup)
-cargo pgrx init
-
-# If you have multiple PostgreSQL versions, specify one:
-cargo pgrx init --pg17 /usr/bin/pg_config
+cargo install --locked --force cargo-pgrx --version 0.20.1
+cargo pgrx init --pg18 /usr/lib/postgresql/18/bin/pg_config
 ```
 
----
+### `version 'GLIBC_...' not found`
 
-### Problem: Missing PostgreSQL development headers
+The system is older than the tarballs support: see [Platforms](COMPATIBILITY.md#platforms). Build from source instead.
 
-**Symptom:**
+### After an upgrade
 
-```bash
-error: failed to run custom build command for `pgrx-pg-sys`
-  Could not find `pg_config`
-```
-
-**Solution:**
-
-**Debian/Ubuntu:**
-
-```bash
-sudo apt-get install postgresql-server-dev-17 build-essential libclang-dev
-```
-
-**Arch Linux:**
-
-```bash
-sudo pacman -S postgresql-libs base-devel clang
-```
-
-**macOS:**
-
-```bash
-brew install postgresql@17 llvm
-```
-
-Then reinitialize pgrx:
-
-```bash
-cargo pgrx init
-```
-
----
-
-### Problem: Permission denied during install
-
-**Symptom:**
-
-```bash
-error: failed to copy `/target/release/libjsonb_delta.so` to `/usr/lib/postgresql/17/lib/`
-Permission denied
-```
-
-**Solution:**
-
-```bash
-# Use sudo for system-wide installation
-sudo cargo pgrx install --release
-
-# Or install to user directory
-cargo pgrx install --release --pg-config ~/.pgrx/17.7/pgrx-install/bin/pg_config
-```
-
----
-
-### Problem: Wrong PostgreSQL version detected
-
-**Symptom:**
-
-```bash
-Building for PostgreSQL 13, but I want PostgreSQL 17
-```
-
-**Solution:**
-
-```bash
-# Specify version explicitly
-cargo pgrx install --release --pg-config /usr/bin/pg_config
-
-# Or set default version in Cargo.toml
-default = ["pg17"]  # Change to desired version
-```
-
----
-
-## Extension Loading Problems
-
-### Problem: `CREATE EXTENSION` fails with "file not found"
-
-**Symptom:**
+Installing new files does not change databases that use the extension. In each of them:
 
 ```sql
-postgres=# CREATE EXTENSION jsonb_delta;
-ERROR:  could not open extension control file "/usr/share/postgresql/17/extension/jsonb_delta.control": No such file or directory
+ALTER EXTENSION jsonb_delta UPDATE;
 ```
 
-**Solution:**
+Sessions that were open before keep using the old library until they reconnect. This shows the version a database uses:
 
-```bash
-# Check if extension is installed
-ls -la $(pg_config --sharedir)/extension/jsonb_delta*
-
-# If missing, reinstall:
-sudo cargo pgrx install --release
-
-# Verify installation:
-ls -la $(pg_config --pkglibdir)/jsonb_delta.so
-ls -la $(pg_config --sharedir)/extension/jsonb_delta*
+<!-- not run: the result changes with each release -->
+```sql
+SELECT extversion FROM pg_extension WHERE extname = 'jsonb_delta';
 ```
 
-**Expected output:**
+If `ALTER EXTENSION` says that there is no update path, or that the version is already installed, the files of the new
+version are not in this PostgreSQL installation. See `could not open extension control file` above.
 
-```text
-```
+## Using
 
----
+### `jsonb_delta requires a database whose encoding is UTF8`
 
-### Problem: Function not found after installing extension
+See [Database encoding](COMPATIBILITY.md#database-encoding).
 
-**Symptom:**
+### Nothing changes
+
+If no element matches, the document is returned as it is. The usual cause is the type of `match_value`: a number does not
+match a string.
 
 ```sql
-postgres=# CREATE EXTENSION jsonb_delta;
-CREATE EXTENSION
+SELECT jsonb_array_contains_id('{"posts": [{"id": "7"}]}', 'posts', 'id', '7');
+-- Result: false
 
-postgres=# SELECT jsonb_smart_patch_scalar('{"a":1}'::jsonb, '{"b":2}'::jsonb);
-ERROR:  function jsonb_smart_patch_scalar(jsonb, jsonb) does not exist
+SELECT jsonb_array_contains_id('{"posts": [{"id": "7"}]}', 'posts', 'id', '"7"');
+-- Result: true
 ```
 
-**Solution:**
+For a column or variable use `to_jsonb(value)`, which gives the JSON type that belongs to its SQL type. A UUID becomes a
+string, for example.
 
-### Option 1: Reinstall extension
+`jsonb_array_delete_where` also returns the document as it is if the array does not exist.
+
+### The result is NULL
+
+One of the arguments is NULL. That is dangerous in an `UPDATE`, because it erases the document:
 
 ```sql
-DROP EXTENSION jsonb_delta CASCADE;
-CREATE EXTENSION jsonb_delta;
+SELECT jsonb_merge_shallow('{"a": 1}', NULL);
+-- Result: NULL
 ```
 
-### Option 2: Check version
+Declare the column `NOT NULL`, so that such an `UPDATE` fails, and use `COALESCE` for an argument that can be NULL.
+
+### `Path 'a.b' does not exist in document`
+
+`array_path` is the name of a top-level key, not a path:
 
 ```sql
--- Check installed version
-SELECT * FROM pg_available_extensions WHERE name = 'jsonb_delta';
-
--- Should show version 0.3.0
--- If showing older version, upgrade:
-ALTER EXTENSION jsonb_delta UPDATE TO '0.3.0';
+SELECT jsonb_array_update_where('{"blog": {"posts": [{"id": 1}]}}', 'blog.posts', 'id', '1', '{"title": "New"}');
+-- ERROR: Path 'blog.posts' does not exist in document
 ```
 
-### Option 3: Verify SQL generation
-
-```bash
-# Regenerate SQL files
-cargo pgrx schema > sql/jsonb_delta--0.3.0.sql
-
-# Reinstall
-sudo cargo pgrx install --release
-```
-
----
-
-### Problem: Version mismatch after upgrade
-
-**Symptom:**
+For an array deeper in the document, use `jsonb_apply_changeset`:
 
 ```sql
-ALTER EXTENSION jsonb_delta UPDATE TO '0.3.0';
-ERROR:  extension "jsonb_delta" has no update path from version "0.2.0" to version "0.3.0"
-```
-
-**Solution:**
-
-```bash
-# Ensure upgrade path file exists
-ls -la $(pg_config --sharedir)/extension/jsonb_delta--0.2.0--0.3.0.sql
-
-# If missing, regenerate and reinstall:
-cargo pgrx schema > sql/jsonb_delta--0.3.0.sql
-# Create upgrade path manually if needed (see sql/jsonb_delta--0.2.0--0.3.0.sql)
-sudo cargo pgrx install --release
-```
-
----
-
-## Function Errors
-
-### Problem: NULL results when expecting data
-
-**Symptom:**
-
-```sql
-SELECT jsonb_array_update_where(
-    '{"posts": [{"id": 1}]}'::jsonb,
-    'posts',
-    'id',
-    '1'::jsonb,
-    '{"title": "New"}'::jsonb
+SELECT jsonb_apply_changeset(
+    '{"blog": {"posts": [{"id": 1}]}}',
+    '[{"op": "array_update", "path": "blog.posts", "match_key": "id", "match_value": 1, "value": {"title": "New"}}]'
 );
--- Result: NULL (unexpected)
+-- Result: {"blog": {"posts": [{"id": 1, "title": "New"}]}}
 ```
 
-**Cause:**
-Most functions are marked `STRICT` and return NULL if any parameter is NULL.
+It leaves the document as it is if there is no such array. If the array may not exist yet, `array_upsert` and `array_insert` create it.
 
-**Solution:**
+### An element is inserted at the wrong place
+
+`jsonb_array_insert_where` expects an array that is already sorted by `sort_key`, in the same direction. It also compares
+JSON values: strings are compared as text, so `"10"` comes before `"9"`, and dates sort correctly only if they are all
+written like `2026-01-31`.
+
+### `function jsonb_... does not exist`
+
+The extension is not in this database, or its schema is not in the `search_path`. This shows where it is:
 
 ```sql
--- Check for NULL parameters
-SELECT
-    '{"posts": [{"id": 1}]}'::jsonb IS NULL AS target_null,
-    'posts' IS NULL AS path_null,
-    'id' IS NULL AS key_null,
-    '1'::jsonb IS NULL AS value_null,
-    '{"title": "New"}'::jsonb IS NULL AS updates_null;
-
--- Common cause: JSONB cast failures
--- WRONG: '1'::jsonb (becomes integer, not string)
--- RIGHT: '"1"'::jsonb (string) or to_jsonb('1'::text)
+SELECT nspname FROM pg_extension JOIN pg_namespace n ON n.oid = extnamespace WHERE extname = 'jsonb_delta';
+-- Result: public
 ```
 
----
+If it is there, check the types of the arguments: `match_value` and `updates` must be `jsonb`, not `text` or `integer`.
 
-### Problem: Function returns original unchanged
+### It is not faster
 
-**Symptom:**
+[PERFORMANCE.md](PERFORMANCE.md#when-to-use-what) says where native SQL is as fast or faster. Otherwise, look at
+`EXPLAIN (ANALYZE, BUFFERS)`: most of the time of an `UPDATE` is often spent on finding the rows, or on writing large
+documents. [Finding the rows to change](integration-guide.md#finding-the-rows-to-change) helps with the first. A smaller
+document, for example one for each page of a list, helps with the second.
 
-```sql
-SELECT jsonb_array_update_where(
-    '{"posts": [{"id": 1}]}'::jsonb,
-    'posts',
-    'id',
-    '99'::jsonb,  -- doesn't exist
-    '{"title": "New"}'::jsonb
-);
--- Result: {"posts": [{"id": 1}]} (unchanged)
-```
+### Memory
 
-**Cause:**
-This is **expected behavior**. Functions return the original JSONB if:
-- Path doesn't exist
-- Match key not found
-- Array is empty
+A function needs memory for the document and its result, and `jsonb_apply_changeset` also for the document as a tree,
+which is several times larger. `work_mem` does not limit this. PostgreSQL cannot store a `jsonb` value of more than
+256 MB.
 
-**Solution:**
+## Reporting a problem
 
-```sql
--- Verify element exists before update
-SELECT jsonb_array_contains_id(
-    '{"posts": [{"id": 1}]}'::jsonb,
-    'posts',
-    'id',
-    '99'::jsonb
-);
--- Returns: false (element not found)
-
--- Only update if element exists:
-UPDATE tv_feed
-SET data = jsonb_array_update_where(data, 'posts', 'id', match_id, updates)
-WHERE jsonb_array_contains_id(data, 'posts', 'id', match_id);
-```
-
----
-
-### Problem: Type mismatch errors
-
-**Symptom:**
-
-```sql
-SELECT jsonb_array_update_where(
-    '{"posts": "not an array"}'::jsonb,
-    'posts',
-    'id',
-    '1'::jsonb,
-    '{}'::jsonb
-);
--- Result: {"posts": "not an array"} (unchanged, no error)
-```
-
-**Cause:**
-Functions are defensive and return original JSONB if types don't match.
-
-**Solution:**
-
-```sql
--- Verify structure before calling:
-SELECT jsonb_typeof(data->'posts') FROM tv_feed;
--- Should return: 'array'
-
--- Check array element structure:
-SELECT jsonb_array_length(data->'posts') FROM tv_feed;
-```
-
----
-
-### Problem: `jsonb_array_insert_where` doesn't sort
-
-**Symptom:**
-
-```sql
-SELECT jsonb_array_insert_where(
-    '{"posts": [{"id": 1, "date": "2024-01-01"}]}'::jsonb,
-    'posts',
-    '{"id": 2, "date": "2024-01-02"}'::jsonb,
-    'date',
-    'DESC'
-);
--- Result: Wrong order
-```
-
-**Cause:**
-Sort key field type mismatch or wrong format.
-
-**Solution:**
-
-```sql
--- Ensure sort field exists and has correct type
-SELECT
-    data->'posts'->0->'date' AS first_post_date,
-    jsonb_typeof(data->'posts'->0->'date') AS date_type
-FROM tv_feed;
-
--- If date is a string, ensure consistent format:
--- ISO 8601: "2024-01-02T10:30:00Z"
--- Or use numeric timestamps
-
--- For NULL sort (no sorting):
-SELECT jsonb_array_insert_where(data, 'posts', new_post, NULL, NULL);
-```
-
----
-
-## Performance Issues
-
-### Problem: Updates slower than expected
-
-**Symptom:**
-
-```sql
--- Expected: 2-3× faster than native SQL
--- Actual: Same speed or slower
-```
-
-**Diagnosis:**
-
-```sql
--- 1. Check array size (small arrays may not benefit)
-SELECT
-    jsonb_array_length(data->'posts') AS array_size
-FROM tv_feed
-WHERE pk = 1;
--- jsonb_delta benefits most for arrays > 32 elements
-
--- 2. Check query plan
-EXPLAIN ANALYZE
-UPDATE tv_feed
-SET data = jsonb_array_update_where(data, 'posts', 'id', '42'::jsonb, updates)
-WHERE pk = 1;
-
--- 3. Ensure indexes exist
-SELECT * FROM pg_indexes WHERE tablename = 'tv_feed';
-```
-
-**Solutions:**
-
-**Solutions:**
-
-```sql
--- 1. Add foreign key indexes
-CREATE INDEX idx_tv_user_fk_company ON tv_user(fk_company);
-CREATE INDEX idx_tv_post_fk_user ON tv_post(fk_user);
-
--- 2. Add GIN index for JSONB containment checks
-CREATE INDEX idx_tv_feed_posts ON tv_feed USING gin((data->'posts'));
-
--- 3. Filter rows before updating
-UPDATE tv_feed
-SET data = jsonb_array_update_where(data, 'posts', 'id', '42'::jsonb, updates)
-WHERE jsonb_array_contains_id(data, 'posts', 'id', '42'::jsonb);  -- Filter first!
-
--- 4. Use batch functions for multiple updates
-SELECT jsonb_array_update_where_batch(data, 'posts', 'id', updates_array);
--- vs multiple single updates
-```
-
----
-
-### Problem: Memory usage spikes
-
-**Symptom:**
-
-```text
-PostgreSQL using excessive RAM during jsonb_delta operations
-```
-
-**Cause:**
-Processing very large JSONB documents or arrays.
-
-**Solution:**
-
-```sql
--- 1. Check JSONB document sizes
-SELECT
-    pg_size_pretty(pg_column_size(data)) AS doc_size,
-    jsonb_array_length(data->'posts') AS array_length
-FROM tv_feed
-ORDER BY pg_column_size(data) DESC
-LIMIT 10;
-
--- 2. Paginate large arrays (if > 1000 elements)
--- Instead of one 10,000-element array:
-CREATE TABLE tv_feed_page (
-    feed_id INT,
-    page_num INT,
-    data JSONB,  -- 100 posts per page
-    PRIMARY KEY (feed_id, page_num)
-);
-
--- 3. Increase work_mem if needed
-SET work_mem = '256MB';  -- For current session
--- Or in postgresql.conf for permanent change
-```
-
----
-
-## Version Conflicts
-
-### Problem: Multiple PostgreSQL versions installed
-
-**Symptom:**
-
-```bash
-cargo pgrx install installs to wrong PostgreSQL version
-```
-
-**Solution:**
-
-```bash
-# List installed PostgreSQL versions
-ls /usr/lib/postgresql/
-
-# Install to specific version
-cargo pgrx install --release --pg-config /usr/lib/postgresql/17/bin/pg_config
-
-# Or set default in .cargo/config.toml:
-[target.'cfg(all())']
-rustflags = ["--cfg", "feature=\"pg17\""]
-```
-
----
-
-### Problem: pgrx version mismatch
-
-**Symptom:**
-
-```bash
-error: package `pgrx v0.12.8` cannot be built because it requires rustc 1.70 or newer
-```
-
-**Solution:**
-
-```bash
-# Update Rust toolchain
-rustup update stable
-rustc --version  # Should be 1.70+
-
-# Update cargo-pgrx
-cargo install --locked --force cargo-pgrx
-
-# Clean and rebuild
-cargo clean
-cargo build --release
-```
-
----
-
-## Debugging Tips
-
-### Enable Debug Logging
-
-```sql
--- Enable PostgreSQL debug logging
-SET client_min_messages = DEBUG1;
-
--- Test function
-SELECT jsonb_array_update_where(...);
-```
-
-### Check Extension Version
-
-```sql
-SELECT * FROM pg_extension WHERE extname = 'jsonb_delta';
--- Shows installed version and schema
-
-SELECT * FROM pg_available_extensions WHERE name = 'jsonb_delta';
--- Shows available versions
-```
-
-### Inspect Function Definitions
-
-```sql
-\df+ jsonb_smart_patch_scalar
--- Shows function signature, volatility, parallel safety
-
-\dx+ jsonb_delta
--- Shows all objects in extension
-```
-
-### Test in Isolation
-
-```sql
--- Create test database
-CREATE DATABASE jsonb_delta_test;
-\c jsonb_delta_test
-
-CREATE EXTENSION jsonb_delta;
-
--- Test function in isolation
-SELECT jsonb_smart_patch_scalar('{"a": 1}'::jsonb, '{"b": 2}'::jsonb);
-```
-
-### Reproduce with Minimal Example
-
-```sql
--- Isolate problem
-BEGIN;
-
--- Create minimal test case
-CREATE TEMP TABLE test_data (data JSONB);
-INSERT INTO test_data VALUES ('{"posts": [{"id": 1}]}'::jsonb);
-
--- Test function
-UPDATE test_data
-SET data = jsonb_array_update_where(data, 'posts', 'id', '1'::jsonb, '{"title": "New"}'::jsonb);
-
-SELECT * FROM test_data;
-
-ROLLBACK;
-```
-
----
-
-## Getting Help
-
-If you're still stuck:
-
-1. **Search existing issues**: [GitHub Issues](https://github.com/evoludigit/jsonb_delta/issues)
-2. **Check documentation**: See README.md, docs/PG_TVIEW_INTEGRATION_EXAMPLES.md
-3. **Open a new issue**: Provide:
-   - jsonb_delta version (`SELECT * FROM pg_extension WHERE extname = 'jsonb_delta'`)
-   - PostgreSQL version (`SELECT version()`)
-   - Minimal reproduction case (SQL)
-   - Expected vs actual behavior
-
----
-
-## Common Error Messages
-
-### "module not found"
-
-```sql
-ERROR:  could not load library "/usr/lib/postgresql/17/lib/jsonb_delta.so": cannot open shared object file: No such file or directory
-```
-
-**Fix:** Reinstall extension: `sudo cargo pgrx install --release`
-
----
-
-### "extension has no update path"
-
-```sql
-ERROR:  extension "jsonb_delta" has no update path from version "X" to version "Y"
-```
-
-**Fix:** Ensure upgrade SQL file exists, or drop and recreate extension
-
----
-
-### "function does not exist"
-
-```sql
-ERROR:  function jsonb_smart_patch_scalar(jsonb, jsonb) does not exist
-```
-
-**Fix:** Check extension version, reinstall if needed
-
----
-
-### "wrong number of arguments"
-
-```sql
-ERROR:  function jsonb_array_insert_where(jsonb, text, jsonb) does not exist
-HINT:  No function matches the given name and argument types. You might need to add explicit type casts.
-```
-
-**Fix:** Check function signature, ensure all required parameters provided
-
----
-
-**Still having issues?** Open an issue: [GitHub Issues](https://github.com/evoludigit/jsonb_delta/issues)
+[Open an issue](https://github.com/evoludigit/jsonb_delta/issues) with the statement, what you expected, what you got,
+`SELECT version()` and the version of the extension. For a vulnerability, see [SECURITY.md](../SECURITY.md).

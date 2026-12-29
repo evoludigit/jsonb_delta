@@ -36,18 +36,7 @@ Enhancement suggestions are welcome! Please provide:
    cd jsonb_delta
    ```
 
-2. **Set Up Development Environment**
-   ```bash
-   # Install Rust toolchain
-   curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh
-
-   # Install pgrx
-   cargo install --locked cargo-pgrx --version 0.20.1
-   cargo pgrx init
-
-   # Install just (task runner)
-   cargo install just
-   ```
+2. **Set Up the Development Environment** as in [docs/development.md](docs/development.md#set-up)
 
 3. **Create a Branch**
    ```bash
@@ -136,10 +125,8 @@ Enhancement suggestions are welcome! Please provide:
 
 ### Documentation
 
-- Update README.md for user-facing changes
-- Add inline code documentation
-- Update TESTING.md for test-related changes
-- Follow documentation standards in `docs/contributing/documentation-standards.md`
+- Update the [API reference](docs/api-reference.md) and the changelog for user-facing changes
+- Check examples: see [Write documentation](docs/development.md#write-documentation)
 
 ## Cutting a Release
 
@@ -155,7 +142,12 @@ must move together (`tests/version_coherence.rs` enforces the first two):
    signature change must appear in the upgrade script and in CHANGELOG.md.
 4. Keep the previous versioned script in-tree: it is needed to install the
    older label and to exercise the upgrade path (`just test-upgrade`).
-5. Update CHANGELOG.md and run `just ci`.
+5. Add the new upgrade to `test/upgrade_path_test.sql`.
+6. Give CHANGELOG.md a section `## [<version>]`: it becomes the release notes.
+   Run `just ci`, and merge.
+7. Tag the merged commit `v<version>` and push the tag. The
+   [release workflow](.github/workflows/release.yml) tests it, builds and signs
+   the tarballs, and publishes the release.
 
 ## Project Structure
 

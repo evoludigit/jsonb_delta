@@ -25,7 +25,7 @@ test-sql:
     #!/usr/bin/env bash
     set -euo pipefail
     echo "→ Installing extension..."
-    cargo pgrx install --release --pg-config ~/.pgrx/{{PG_VERSION}}.*/pgrx-install/bin/pg_config
+    cargo pgrx install --release --pg-config "${PGRX_HOME:-$HOME/.pgrx}"/{{PG_VERSION}}.*/pgrx-install/bin/pg_config
     echo "→ Setting up test database..."
     dropdb test_jsonb_delta 2>/dev/null || true
     createdb test_jsonb_delta
@@ -37,11 +37,13 @@ test-sql:
     done
     echo "→ Running smoke test..."
     psql -d test_jsonb_delta -v ON_ERROR_STOP=1 -f test/smoke_test_v0.1.0.sql >/dev/null || exit 1
-    echo "→ Running the LATIN1 test..."
+    echo "→ Running the encoding test..."
     dropdb test_jsonb_delta_latin1 2>/dev/null || true
     createdb --encoding=LATIN1 --locale=C --template=template0 test_jsonb_delta_latin1
     psql -d test_jsonb_delta_latin1 -v ON_ERROR_STOP=1 \
-        -c "CREATE EXTENSION jsonb_delta;" -f test/latin1_encoding.sql >/dev/null || exit 1
+        -c "CREATE EXTENSION jsonb_delta;" -f test/encoding_required.sql >/dev/null || exit 1
+    echo "→ Running the examples in the documentation..."
+    ./scripts/check_doc_examples.py README.md SECURITY.md TESTING.md docs/*.md docs/security/*.md
     echo "✅ All SQL tests passed"
 
 # Test the packaged upgrade path (0.1.0 -> current)
@@ -49,8 +51,8 @@ test-upgrade:
     #!/usr/bin/env bash
     set -euo pipefail
     echo "→ Installing extension..."
-    cargo pgrx install --release --pg-config ~/.pgrx/{{PG_VERSION}}.*/pgrx-install/bin/pg_config
-    SHAREDIR=$(~/.pgrx/{{PG_VERSION}}.*/pgrx-install/bin/pg_config --sharedir)
+    cargo pgrx install --release --pg-config "${PGRX_HOME:-$HOME/.pgrx}"/{{PG_VERSION}}.*/pgrx-install/bin/pg_config
+    SHAREDIR=$("${PGRX_HOME:-$HOME/.pgrx}"/{{PG_VERSION}}.*/pgrx-install/bin/pg_config --sharedir)
     echo "→ Copying versioned scripts to $SHAREDIR/extension..."
     cp sql/jsonb_delta--*.sql "$SHAREDIR/extension/"
     dropdb test_jsonb_delta_upgrade 2>/dev/null || true

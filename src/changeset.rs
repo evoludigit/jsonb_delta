@@ -14,8 +14,8 @@ use crate::depth::{
 use crate::number::{add_numbers, values_equal};
 use crate::path::{ensure_array_capacity, parse_path, set_path_within, PathSegment};
 use crate::value::{
-    deep_merge_recursive, find_element_by_match, find_insertion_point, validate_match_key,
-    value_type_name,
+    deep_merge_recursive, find_element_by_match, find_insertion_point, is_ascending,
+    validate_match_key, value_type_name,
 };
 
 /// Maximum number of operations accepted in a single changeset (`DoS` guard: bounds the
@@ -277,6 +277,8 @@ fn apply_array_upsert(
         ));
     };
 
+    let sorting = sorting(op, i)?;
+
     // Upsert creates the array if it does not exist yet.
     let node = navigate_create_mut(doc, &segments, i, allowance)?;
     if node.is_null() {
@@ -297,7 +299,7 @@ fn apply_array_upsert(
         }
     } else {
         // Insert the value as a new element (caller includes match_key in it).
-        insert_element(items, value.clone(), op);
+        insert_element(items, value.clone(), sorting);
     }
     Ok(())
 }
@@ -364,19 +366,31 @@ fn merge_into_element(elem: &mut Value, updates: &Map<String, Value>) {
     }
 }
 
-/// Insert `element` into `items`, ordered by `sort_key`/`sort_order` if present, else appended.
-fn insert_element(items: &mut Vec<Value>, element: Value, op: &Map<String, Value>) {
-    match op.get("sort_key").and_then(Value::as_str) {
-        Some(sort_key) => {
-            let order = op
-                .get("sort_order")
-                .and_then(Value::as_str)
-                .unwrap_or("ASC");
-            let pos = find_insertion_point(items, element.get(sort_key), sort_key, order);
-            items.insert(pos, element);
-        }
-        None => items.push(element),
-    }
+/// The optional `sort_key` of an operation, and whether its `sort_order` is ascending.
+fn sorting(op: &Map<String, Value>, i: usize) -> Result<(Option<&str>, bool), String> {
+    let text = |name: &str| match op.get(name) {
+        None | Some(Value::Null) => Ok(None),
+        Some(Value::String(text)) => Ok(Some(text.as_str())),
+        Some(other) => Err(format!(
+            "changeset op #{i}: {name} must be a string, got: {}",
+            value_type_name(other)
+        )),
+    };
+    let is_ascending =
+        is_ascending(text("sort_order")?).map_err(|e| format!("changeset op #{i}: {e}"))?;
+    Ok((text("sort_key")?, is_ascending))
+}
+
+/// Insert `element` into `items`, in order if there is a `sort_key`, else at the end.
+fn insert_element(
+    items: &mut Vec<Value>,
+    element: Value,
+    (sort_key, is_ascending): (Option<&str>, bool),
+) {
+    let position = sort_key.map_or(items.len(), |key| {
+        find_insertion_point(items, element.get(key), key, is_ascending)
+    });
+    items.insert(position, element);
 }
 
 fn apply_array_delete(doc: &mut Value, op: &Map<String, Value>, i: usize) -> Result<(), String> {
@@ -406,6 +420,7 @@ fn apply_array_insert(
     let value = require_value(op, i)?;
     validate_depth(value, MAX_JSONB_DEPTH)?;
     let element = value.clone();
+    let sorting = sorting(op, i)?;
 
     // Create the array (and any intermediates) if absent.
     let node = navigate_create_mut(doc, &segments, i, allowance)?;
@@ -420,7 +435,7 @@ fn apply_array_insert(
         }
     }
     let items = node.as_array_mut().unwrap();
-    insert_element(items, element, op);
+    insert_element(items, element, sorting);
     Ok(())
 }
 
@@ -536,9 +551,13 @@ mod unit_tests {
     use serde_json::json;
 
     #[allow(clippy::needless_pass_by_value, reason = "reads well with json!")]
-    fn run(mut doc: Value, ops: Value) -> Value {
-        apply_changeset(&mut doc, ops.as_array().unwrap()).unwrap();
-        doc
+    fn run(doc: Value, ops: Value) -> Value {
+        try_run(doc, &ops).unwrap()
+    }
+
+    fn try_run(mut doc: Value, ops: &Value) -> Result<Value, String> {
+        apply_changeset(&mut doc, ops.as_array().unwrap())?;
+        Ok(doc)
     }
 
     #[test]
@@ -590,6 +609,44 @@ mod unit_tests {
             out,
             json!({"posts":[{"id":9,"c":9},{"id":7,"c":7},{"id":5,"c":5}]})
         );
+    }
+
+    #[test]
+    fn wrong_sort_arguments_are_refused() {
+        for (sort, message) in [
+            (
+                json!({"sort_key":"n","sort_order":"down"}),
+                "sort_order must be 'ASC' or 'DESC', got: 'down'",
+            ),
+            (
+                json!({"sort_key":"n","sort_order":1}),
+                "sort_order must be a string, got: number",
+            ),
+            (
+                json!({"sort_key":["n"]}),
+                "sort_key must be a string, got: array",
+            ),
+        ] {
+            for op in ["array_insert", "array_upsert"] {
+                let mut op =
+                    json!({"op":op,"path":"p","value":{"n":1},"match_key":"n","match_value":1});
+                op.as_object_mut()
+                    .unwrap()
+                    .extend(sort.as_object().unwrap().clone());
+                let error = try_run(json!({"p":[{"n":1}]}), &json!([op])).unwrap_err();
+                assert_eq!(error, format!("changeset op #0: {message}"));
+            }
+        }
+    }
+
+    #[test]
+    fn null_sort_arguments_count_as_absent() {
+        let out = run(
+            json!({"p":[{"n":2}]}),
+            json!([{"op":"array_insert","path":"p","value":{"n":1},"sort_key":null,"sort_order":null},
+                   {"op":"array_insert","path":"p","value":{"n":0},"sort_key":"n","sort_order":null}]),
+        );
+        assert_eq!(out, json!({"p":[{"n":0},{"n":2},{"n":1}]}));
     }
 
     #[test]

@@ -2,7 +2,7 @@
 //! with deeply nested documents, for each of its arguments.
 //!
 //! The table is the contract. A changed line is a behaviour change: it needs a
-//! CHANGELOG entry, and `docs/API.md` must keep saying the same.
+//! CHANGELOG entry, and `docs/api-reference.md` must keep saying the same.
 
 #[cfg(any(test, feature = "pg_test"))]
 #[pgrx::pg_schema]

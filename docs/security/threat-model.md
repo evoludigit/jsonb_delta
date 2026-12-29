@@ -1,270 +1,72 @@
 # Threat Model
 
-**Version**: 1.1
-**Last Updated**: 2025-12-13
-**Next Review**: 2026-03-13
+## What is protected
 
-## Overview
+The extension runs inside the PostgreSQL server process. A memory error in it could crash the server for everyone, or
+expose or change data that the user has no right to. A wrong result could damage stored documents.
 
-This document describes the security threat model for jsonb_delta using the **STRIDE** framework (Microsoft threat modeling methodology).
+The attacker considered here can run SQL as an ordinary user, or controls some of the arguments that an application
+passes: documents, values, paths or changesets. A superuser can do anything anyway.
 
-## Attack Surface
+Out of scope are PostgreSQL itself, the operating system, the network, and the application's own access rules.
 
-### 1. SQL Injection via JSONB Manipulation
+## Threats
 
-**Threat Categories**: Spoofing, Tampering
+### Memory errors
 
-**Attack Vector**:
-- Attacker provides malicious JSONB path strings
-- Attacker provides malicious JSON documents
+Arguments are read, and results written, in PostgreSQL's binary format, with `unsafe` Rust and PostgreSQL's C functions.
+This is the most serious threat, because the consequences are not limited to one session.
 
-**Mitigations**:
-- ✅ Type-safe pgrx bindings (no string concatenation)
-- ✅ All parameters use PostgreSQL's type system
-- ✅ serde_json handles all JSON parsing safely
+- `unsafe` is confined to three files, behind interfaces that safe code cannot misuse. The compiler forbids it elsewhere.
+- Tests run on servers with assertions, and under Valgrind every night.
+- An SQL user cannot supply the binary form directly: PostgreSQL validates every `jsonb` value it receives.
 
-**Residual Risk**: **LOW**
+What remains: a mistake in those three files. The [checks](README.md#what-is-checked) look for
+such mistakes; nothing proves their absence.
 
-**Testing**: SQL injection test suite in `test/sql/`
+### Exhausted stack
 
----
+A document nested deeply enough overflows the stack of code that recurses, which crashes the server.
 
-### 2. Denial of Service (DoS)
+- Functions that recurse refuse more than 1,000 levels. Paths have at most 1,000 segments.
+- The other functions do not recurse into documents.
 
-#### 2a. Complex JSONB Documents
+### Exhausted memory or time
 
-**Threat Category**: Denial of Service
+- Array indexes, padding, the number of operations and the copies made by one call are [limited](../api-reference.md#limits),
+  so that a small argument cannot demand a large amount of memory.
+- `statement_timeout` and `pg_cancel_backend` stop every function that walks a document.
 
-**Attack Vectors**:
-- Deeply nested JSON (10,000+ levels)
-- Extremely large JSON documents (100MB+)
-- Cyclic references (JSON doesn't support, but validate)
+What remains: work and memory grow with the size of the document and of the changeset, and the two multiply in
+`jsonb_apply_changeset`, where each array operation searches its array. Limit the size of what users may send, and set a
+`statement_timeout`.
 
-**Mitigations**:
-- ✅ PostgreSQL memory limits (work_mem, max_stack_depth)
-- ✅ O(n) time complexity algorithms
-- ✅ No unbounded recursion
-- ✅ **Explicit depth limit: MAX 1000 levels** where a function recurses, and max 1000 path segments
-- ✅ `statement_timeout` stops every function that walks a document (`src/resource_limits.rs`)
-- ✅ Per-call limits on array padding and on copies of one value
-- ✅ Clear error messages for violations
+### Wrong results
 
-**Residual Risk**: **LOW** → Depth limits implemented
+- Functions are compared with a second implementation and with native SQL on random documents: see
+  [What is checked](README.md#what-is-checked).
+- What a function does not change is copied as it is, or converted without loss.
+- An argument that makes no sense raises an error, and PostgreSQL then undoes the statement.
+- Databases that do not use UTF-8 are [refused](../COMPATIBILITY.md#database-encoding), because text could not be converted
+  without loss.
 
-**DREAD Score (Before)**: 35/50
-- Damage: 8 (service disruption)
-- Reproducibility: 7 (easy to reproduce)
-- Exploitability: 5 (requires knowledge)
-- Affected Users: 8 (all users)
-- Discoverability: 7 (obvious attack vector)
+### SQL injection and privileges
 
-**DREAD Score (After)**: 21/50
-- Damage: 3 (graceful error, no crash)
-- Reproducibility: 7 (still easy to attempt)
-- Exploitability: 3 (blocked at 1000 levels)
-- Affected Users: 3 (attacker gets error)
-- Discoverability: 5 (documented limit)
+- The functions build no SQL and run none. They open no files and no connections.
+- They run with the rights of the caller (`SECURITY INVOKER`) and see only their arguments.
 
----
+What remains: a user who controls a path or changeset can change any part of the document it is applied to.
 
-#### 2b. Algorithmic Complexity Attacks
+### Disclosure
 
-**Threat Category**: Denial of Service
+Error messages quote up to 100 characters of a path, and name keys and types. They do not quote values of the
+document. PostgreSQL itself writes the statement that failed to its log, values included.
 
-**Attack Vector**:
-- Trigger worst-case O(n²) behavior
-- Exploit unoptimized array operations
+### Dependencies and releases
 
-**Mitigations**:
-- ✅ Performance benchmarks validate efficiency
+- There are three direct dependencies: `pgrx`, `serde` and `serde_json`. `Cargo.lock` fixes all versions, and
+  `cargo deny` checks them.
+- Workflows use third-party actions only at a fixed commit, and releases can be
+  [verified](../quick-start.md#verifying-a-release).
 
-**Residual Risk**: batch updates compare every element with every update, so large batches are
-expensive.
-
-**Testing**: Benchmark suite in `test/benchmark_*.sql`
-
----
-
-### 3. Memory Safety Vulnerabilities
-
-**Threat Categories**: Tampering, Elevation of Privilege
-
-**Attack Vectors**:
-- Buffer overflow in unsafe code
-- Use-after-free in pgrx bindings
-- Data races in concurrent operations
-
-**Mitigations**:
-- ✅ Rust memory safety (compile-time guarantees)
-- ✅ `unsafe` confined to three files, listed in `src/binary/mod.rs`; the compiler forbids it in the exported functions
-- ✅ Test suite runs on servers built with assertions and memory-context checks
-
-**Residual Risk**: **LOW**
-
-**Testing**:
-- `cargo pgrx test` on PostgreSQL 15-19 for every PR
-- MIRI and sanitizers do not run in CI
-
----
-
-### 4. Dependency Vulnerabilities
-
-**Threat Category**: Elevation of Privilege
-
-**Attack Vector**:
-- Exploit vulnerable serde_json version
-- Exploit vulnerable pgrx version
-- Supply chain attack (malicious dependency)
-
-**Mitigations**:
-- ✅ Minimal dependencies (only 3 runtime crates)
-- ✅ cargo deny on every PR
-- ✅ Locked dependencies (Cargo.lock committed)
-- ✅ SBOM generation for transparency
-
-**Residual Risk**: **LOW**
-
-**Testing**: cargo deny on every PR and push
-
----
-
-### 5. Privilege Escalation
-
-**Threat Category**: Elevation of Privilege
-
-**Attack Vector**:
-- Exploit PostgreSQL permission bypass
-- Exploit unsafe code to gain shell access
-- SQL injection to access unauthorized data
-
-**Mitigations**:
-- ✅ PostgreSQL GRANT/REVOKE enforced
-- ✅ Functions run with caller's privileges (SECURITY DEFINER not used)
-- ✅ No system calls (no shell access)
-- ✅ No file I/O operations
-
-**Residual Risk**: **LOW**
-
-**Best Practice**: Users should apply least-privilege principle:
-
-```sql
-GRANT EXECUTE ON FUNCTION jsonb_merge_shallow(jsonb, jsonb) TO app_user;
-REVOKE ALL ON TABLE source_table FROM app_user;
-```
-
----
-
-### 6. Data Corruption
-
-**Threat Categories**: Tampering, Repudiation
-
-**Attack Vectors**:
-- Race condition in concurrent JSONB updates
-- Incorrect merge logic corrupts data
-- Type confusion leads to invalid JSONB
-
-**Mitigations**:
-- ✅ PostgreSQL MVCC (Multi-Version Concurrency Control)
-- ✅ Atomic operations (no partial updates)
-- ✅ Input validation (type checking)
-- ✅ Comprehensive test suite (654 LOC SQL tests)
-
-**Known issue in 0.4.1 and earlier**: `jsonb_apply_changeset` can alter large or high-precision
-numbers, and non-ASCII text in databases that do not use UTF-8. Later versions keep numbers exact and refuse databases that do not
-use UTF-8. See
-[#52](https://github.com/evoludigit/jsonb_delta/issues/52).
-
-**Testing**:
-- Generated documents compared with native SQL (`src/sql_properties.rs`)
-- Differential tests against a safe-Rust reference implementation
-- SQL integration tests in `test/sql/`
-
----
-
-### 7. Information Disclosure
-
-**Threat Category**: Information Disclosure
-
-**Attack Vector**:
-- Error messages leak sensitive data
-- Debug logs expose internal state
-
-**Mitigations**:
-- ✅ Generic error messages (no data leakage)
-- ✅ No debug logging in production
-- ✅ PostgreSQL controls query visibility (pg_stat_statements)
-
-**Residual Risk**: **LOW**
-
----
-
-## DREAD Risk Scoring
-
-| Threat | Damage | Reproducibility | Exploitability | Affected Users | Discoverability | **Total** | Priority |
-|--------|--------|-----------------|----------------|----------------|-----------------|-----------|----------|
-| SQL Injection | 9 | 1 | 1 | 10 | 1 | **22/50** | LOW |
-| DoS (depth) | 3 | 7 | 3 | 3 | 5 | **21/50** | **LOW** |
-| DoS (complexity) | 3 | 5 | 4 | 5 | 4 | **21/50** | LOW |
-| Memory safety | 10 | 1 | 1 | 10 | 2 | **24/50** | LOW |
-| Dependencies | 8 | 3 | 3 | 10 | 4 | **28/50** | LOW |
-| Privilege escalation | 10 | 1 | 1 | 5 | 1 | **18/50** | LOW |
-| Data corruption | 8 | 2 | 2 | 9 | 3 | **24/50** | LOW |
-| Info disclosure | 4 | 3 | 4 | 3 | 5 | **19/50** | LOW |
-
-These scores date from 2025-12 and predate the binary JSONB implementation and issue #52.
-
----
-
-## Out of Scope
-
-The following are **NOT** covered by this threat model:
-
-1. **PostgreSQL vulnerabilities** → Report to PostgreSQL Security Team
-2. **Operating system vulnerabilities** → Report to OS vendor
-3. **Network-level attacks** (TLS, firewall) → Infrastructure responsibility
-4. **Physical attacks** → Data center security
-5. **Social engineering** → Organizational policy
-
----
-
-## Security Controls
-
-### Defense in Depth
-
-1. **Language Layer**: Rust memory safety
-2. **Application Layer**: Type-safe pgrx bindings
-3. **Database Layer**: PostgreSQL permissions, MVCC
-4. **Testing Layer**: Differential and property tests on assertion-enabled servers
-5. **Supply Chain**: signed SBOM, dependency audit
-
----
-
-## Recommendations
-
-### Immediate
-
-1. Run a memory checker over the binary JSONB code
-
-### Short-term (v0.4.0)
-
-1. ✅ **Depth limit validation implemented** for functions that recurse
-2. Add complexity limit for large documents
-3. External security audit
-
-### Long-term (v1.0.0)
-
-1. Formal verification (Prusti/Kani)
-2. SOC 2 certification
-3. Bug bounty program (formal)
-
----
-
-## Incident Response
-
-See: [SECURITY.md](../../SECURITY.md) for vulnerability disclosure process.
-
----
-
-**Review Schedule**: Quarterly (or after significant changes)
-**Next Review**: 2026-03-12
-**Owner**: FraiseQL Security Team
+What remains: a dependency that turns malicious before anyone reports it, and access to the maintainer's account.
