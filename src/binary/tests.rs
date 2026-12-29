@@ -725,7 +725,7 @@ mod tests {
     }
 
     /// Nested field update inside the first matched array element: the common
-    /// key-terminated paths, plus the trailing-index no-op quirk, first-match,
+    /// key-terminated paths, paths that end in an index, first-match,
     /// intermediate creation, destructive type replacement, and no-match.
     #[allow(clippy::too_many_lines, reason = "the length is that of the table")]
     #[pg_test]
@@ -811,23 +811,15 @@ mod tests {
                 "x",
                 r"9",
             ),
-            // trailing-index no-op: lone index, and a nested index over absent /
-            // existing-object / existing-array leaves
-            (
-                r#"{"users":[{"id":1,"n":"a"}]}"#,
-                "users",
-                "id",
-                "1",
-                "[0]",
-                r#""ignored""#,
-            ),
+            // an index at the end, over absent / existing-object / existing-array
+            // leaves
             (
                 r#"{"users":[{"id":1}]}"#,
                 "users",
                 "id",
                 "1",
                 "a[0]",
-                r#""ignored""#,
+                r#""X""#,
             ),
             (
                 r#"{"users":[{"id":1,"a":{"z":1}}]}"#,
@@ -835,7 +827,7 @@ mod tests {
                 "id",
                 "1",
                 "a[0]",
-                r#""ignored""#,
+                r#""X""#,
             ),
             (
                 r#"{"users":[{"id":1,"a":[10,20]}]}"#,
@@ -843,7 +835,7 @@ mod tests {
                 "id",
                 "1",
                 "a[3]",
-                r#""ignored""#,
+                r#""X""#,
             ),
             // non-ascii, and preservation of sibling document keys
             (
@@ -875,6 +867,38 @@ mod tests {
         }
     }
 
+    #[pg_test]
+    fn array_update_where_path_sets_an_array_element() {
+        for (element, path, updated) in [
+            (r#"{"id":1,"a":[1,2]}"#, "a[0]", r#"{"id":1,"a":[9,2]}"#),
+            (r#"{"id":1}"#, "a[1]", r#"{"id":1,"a":[null,9]}"#),
+            (r#"{"id":1,"a":[[1]]}"#, "a[0][0]", r#"{"id":1,"a":[[9]]}"#),
+            (r#"{"id":1,"a":"x"}"#, "a[0]", r#"{"id":1,"a":[9]}"#),
+        ] {
+            let same = Spi::get_one::<bool>(&format!(
+                r#"SELECT jsonb_delta_array_update_where_path(
+                    '{{"u":[{element}]}}', 'u', 'id', '1', '{path}', '9') = '{{"u":[{updated}]}}'"#
+            ));
+            assert_eq!(same, Ok(Some(true)), "{path} in {element}");
+        }
+    }
+
+    /// It would replace the element that matched by an array.
+    #[pg_test(error = "Invalid update path '[0].a': it must start with a key")]
+    fn array_update_where_path_must_start_with_a_key() {
+        Spi::run(
+            r#"SELECT jsonb_delta_array_update_where_path(
+                '{"u":[{"id":1}]}', 'u', 'id', '1', '[0].a', '9')"#,
+        )
+        .expect("SPI ok");
+    }
+
+    #[pg_test(error = "sort_order must be 'ASC' or 'DESC', got: 'down'")]
+    fn array_insert_refuses_an_unknown_sort_order() {
+        Spi::run(r#"SELECT jsonb_array_insert_where('{"a":[]}', 'a', '{"n":1}', 'n', 'down')"#)
+            .expect("SPI ok");
+    }
+
     /// Every failure mode: empty match key, bad update path, missing / non-array
     /// target key, non-object target, and an over-limit parent index (validated
     /// only on a match, exactly as serde does).
@@ -897,6 +921,15 @@ mod tests {
                 "a[200000].x",
                 r"1",
             ),
+            (
+                r#"{"users":[{"id":1}]}"#,
+                "users",
+                "id",
+                "1",
+                "a[100000]",
+                r"1",
+            ),
+            (r#"{"users":[{"id":1}]}"#, "users", "id", "1", "[0]", r"1"),
         ];
         for (t, ak, mk, mv, up, uv) in cases {
             assert_same_outcome(

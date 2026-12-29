@@ -527,7 +527,7 @@ mod tests {
             "jsonb_array_insert_where",
             "$1::jsonb, $2, $3::jsonb, nullif($4, ''), nullif($5, '')",
             &[any_document, array_key, any_updates, match_key, |rng| {
-                rng.pick(&["ASC", "DESC", "desc", ""]).to_owned()
+                rng.pick(&["ASC", "DESC", "desc", "", "x"]).to_owned()
             }],
         ),
         (

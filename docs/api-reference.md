@@ -140,8 +140,7 @@ jsonb_delta_array_update_where_path(
 ```
 
 Sets the value at `update_path` inside the first matching element. The path is written as described in
-[Paths](#paths), and what is missing along it is created. It must end in a key: if it ends in an index, the value is not
-set.
+[Paths](#paths), and what is missing along it is created. It must start with a key.
 
 ```sql
 SELECT jsonb_delta_array_update_where_path(
@@ -152,6 +151,9 @@ SELECT jsonb_delta_array_update_where_path(
     '"dark"'
 );
 -- Result: {"users": [{"id": 1, "profile": {"name": "Alice", "settings": {"theme": "dark"}}}, {"id": 2}]}
+
+SELECT jsonb_delta_array_update_where_path('{"users": [{"id": 1, "tags": ["a", "b"]}]}', 'users', 'id', '1', 'tags[0]', '"c"');
+-- Result: {"users": [{"id": 1, "tags": ["c", "b"]}]}
 ```
 
 ---
@@ -163,8 +165,7 @@ jsonb_array_insert_where(target jsonb, array_path text, new_element jsonb, sort_
 ```
 
 Inserts `new_element` where it belongs in an array that is already sorted by `sort_key`, or at the end if `sort_key`
-is NULL or `new_element` does not have it. `sort_order` is `'ASC'`, the default if it is NULL, or `'DESC'`; any other text
-means `'DESC'` too.
+is NULL or `new_element` does not have it. `sort_order` is `'ASC'`, the default if it is NULL, or `'DESC'`.
 
 ```sql
 SELECT jsonb_array_insert_where(

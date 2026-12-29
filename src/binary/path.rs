@@ -26,7 +26,7 @@ fn jsonb_delta_set_path(target: RawJsonb, path: &str, value: RawJsonb) -> RawJso
                 &mut out,
                 Some(target.root()),
                 &segments,
-                Some(value.root()),
+                value.root(),
                 &mut Allowance::new(),
             )
         })
@@ -51,6 +51,13 @@ fn jsonb_delta_array_update_where_path(
     validate_match_key(match_key).unwrap_or_else(|e| error!("{}", e));
     let segments = parse_path(update_path)
         .unwrap_or_else(|e| error!("Invalid update path '{}': {}", excerpt(update_path), e));
+    // An index would replace the element, which is an object, by an array.
+    if matches!(segments[0], PathSegment::Index(_)) {
+        error!(
+            "Invalid update path '{}': it must start with a key",
+            excerpt(update_path)
+        );
+    }
 
     let doc = target.root().as_object();
     let found = doc.and_then(|doc| Some((doc, doc.get(array_key.as_bytes())?)));
@@ -78,7 +85,11 @@ fn jsonb_delta_array_update_where_path(
                 continue;
             }
             done = true;
-            push_updated_element(out, element, &segments, value)
+            validate_indexes(&segments)
+                .and_then(|()| {
+                    let allowance = &mut Allowance::new();
+                    push_with_value_set(out, Some(element), &segments, value, allowance)
+                })
                 .unwrap_or_else(|e| error!("{}", e));
         }
     })
@@ -91,48 +102,7 @@ fn validate_indexes(path: &[PathSegment]) -> Result<(), String> {
     })
 }
 
-/// Push `element` with `value` set at `path`.
-///
-/// A path that ends in an array index sets nothing, but does create the containers
-/// that lead there.
-fn push_updated_element<'a>(
-    out: &mut Builder<'a>,
-    element: Value<'a>,
-    path: &'a [PathSegment],
-    value: Value<'a>,
-) -> Result<(), String> {
-    let (last, parent) = path.split_last().expect("a path has a segment");
-    validate_indexes(parent)?;
-    let allowance = &mut Allowance::new();
-    match (last, parent.last()) {
-        (PathSegment::Key(_), _) => {
-            push_with_value_set(out, Some(element), path, Some(value), allowance)
-        }
-        (PathSegment::Index(_), None) => {
-            out.value(element);
-            Ok(())
-        }
-        (PathSegment::Index(_), Some(leaf)) => {
-            // Setting the parent to what is there already creates the way to it.
-            let current = navigate(element, parent).or_else(|| match leaf {
-                PathSegment::Key(_) => None,
-                PathSegment::Index(_) => Some(Value::null()),
-            });
-            push_with_value_set(out, Some(element), parent, current, allowance)
-        }
-    }
-}
-
-/// The value at `path`, as [`crate::path::navigate_path`] finds it.
-fn navigate<'a>(start: Value<'a>, path: &[PathSegment]) -> Option<Value<'a>> {
-    path.iter()
-        .try_fold(start, |current, segment| match segment {
-            PathSegment::Key(key) => current.as_object()?.get(key.as_bytes()),
-            PathSegment::Index(index) => current.as_array()?.get(*index),
-        })
-}
-
-/// Push `node` with `value` set at `path`, or an empty object for `None`.
+/// Push `node` with `value` set at `path`.
 ///
 /// As [`crate::path::set_path`] does, this replaces a container of the wrong type by
 /// an empty one, and fills an array with nulls up to an index beyond its end. It
@@ -141,16 +111,11 @@ fn push_with_value_set<'a>(
     out: &mut Builder<'a>,
     node: Option<Value<'a>>,
     path: &'a [PathSegment],
-    value: Option<Value<'a>>,
+    value: Value<'a>,
     allowance: &mut Allowance,
 ) -> Result<(), String> {
     let Some((segment, rest)) = path.split_first() else {
-        if let Some(value) = value {
-            out.value(value);
-        } else {
-            out.begin_object();
-            out.end_object();
-        }
+        out.value(value);
         return Ok(());
     };
     match segment {
