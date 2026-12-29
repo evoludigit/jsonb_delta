@@ -136,10 +136,8 @@ Enhancement suggestions are welcome! Please provide:
 
 ### Documentation
 
-- Update README.md for user-facing changes
-- Add inline code documentation
-- Update TESTING.md for test-related changes
-- Follow documentation standards in `docs/contributing/documentation-standards.md`
+- Update the [API reference](docs/api-reference.md) and the changelog for user-facing changes
+- Check examples: see [Write documentation](docs/development.md#write-documentation)
 
 ## Cutting a Release
 

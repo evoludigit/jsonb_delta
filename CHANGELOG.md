@@ -35,6 +35,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `jsonb_array_insert_where` does. It inserted it after them.
 - The example of `jsonb_array_update_where_batch` in the documentation used a
   format that the function ignores.
+- The documentation has one page for each subject, and CI runs its examples. Many
+  did not work, or described functions differently from what they do.
 
 ### Changed
 
