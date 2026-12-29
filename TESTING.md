@@ -188,12 +188,11 @@ benchmark CI job:
 
 ```bash
 just bench-test     # no database: shellcheck, machine profile, Hetzner profile, notifier
-just bench-db-test  # PostgreSQL with jsonb_delta: drift comparison, runner, daily driver
+just bench-db-test  # PostgreSQL with jsonb_delta: reference comparison, runner, daily driver
 ```
 
-`test/bench/drift_test.sql` checks the daily comparison on synthetic histories
-with known answers (a regression is flagged, noise is not, a new machine profile
-starts a new baseline). `test/bench/daily_test.sh` runs the daily driver end to
+`test/bench/reference_test.sql` checks the comparison with the reference build on
+samples with known answers (a consistent slowdown is flagged, noise is not). `test/bench/daily_test.sh` runs the daily driver end to
 end against a fake `/proc` and `/sys`, with stand-in scenarios; it needs
 `BENCH_PG_CONFIG` (default: `pg_config` on `PATH`) to name the server it
 installed into.

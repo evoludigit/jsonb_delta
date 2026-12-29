@@ -27,8 +27,8 @@ set -euo pipefail
 
 REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 
-# The columns of a published or recorded run, in order. bench_drift.history and
-# the CSV files in benchmarks/ use the same list.
+# The columns of a published or recorded run, in order. The nightly history
+# and the CSV files in benchmarks/ use the same list.
 CSV_COLUMNS="scenario, description, n_trials, native_median_ms, native_p95_ms, \
 delta_median_ms, delta_p95_ms, speedup, outputs_match, native_trials_ms, delta_trials_ms"
 

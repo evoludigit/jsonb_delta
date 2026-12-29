@@ -131,7 +131,7 @@ bench-test:
 
 # Test the benchmark tooling against PostgreSQL (needs jsonb_delta installed)
 bench-db-test:
-    psql -X -v ON_ERROR_STOP=1 -q -d postgres -f test/bench/drift_test.sql
+    psql -X -v ON_ERROR_STOP=1 -q -d postgres -f test/bench/reference_test.sql
     ./test/bench/run_test.sh
     BENCH_PG_CONFIG="${BENCH_PG_CONFIG:-$(command -v pg_config)}" ./test/bench/daily_test.sh
 

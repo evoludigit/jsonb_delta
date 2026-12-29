@@ -358,7 +358,7 @@ Benchmarks run at three levels. Only the last one publishes numbers.
 | Purpose | The suite still runs | Catch regressions | Published figures |
 | Where | GitHub-hosted runners | One dedicated box of ours | A rented CCX13 |
 | When | Every pull request and push to `main` | Every night | Before a release, or when the daily trend moves |
-| Reads timings | No | Yes, against the same box's history | Yes |
+| Reads timings | No | Yes, against a reference build | Yes |
 | Output | Pass or fail | The `bench-history` branch | Dated artifacts in `benchmarks/` |
 
 ### CI smoke
@@ -372,8 +372,9 @@ job tests the benchmark tooling itself (`just bench-test`, `just bench-db-test`)
 ### Daily in-house tracking
 
 [`scripts/bench_daily.sh`](../scripts/bench_daily.sh) measures `origin/main`
-every night on the same machine and compares it with that machine's own recent
-past. Its numbers are internal: they are never compared with, or published next
+every night on the same machine and compares it with a reference build of the
+commit named in [`test/bench/reference_commit`](../test/bench/reference_commit).
+Its numbers are internal: they are never compared with, or published next
 to, the Hetzner figures.
 
 One run:
@@ -385,43 +386,46 @@ One run:
 2. Refuses to start (exit 2) unless the box is quiet: a low 1-minute load
    average, every CPU on the `performance` governor, and no CI job running
    (a node-exporter gauge per runner, and a process pattern).
-3. Builds the extension in release mode at the commit and waits for the
-   build's load to settle.
+3. Builds the commit in release mode, and the reference too unless this machine
+   profile and compiler already have it, then waits for the load to settle.
 4. Starts a throwaway cluster on a private socket with nothing preloaded, and
    checks that it is so: a preloaded hook such as pg_tviews' distorts timings.
    It also refuses a server built with assertions (`debug_assertions = on`),
    which is how `cargo pgrx init` builds its PostgreSQLs: the box needs a
    release build, such as a distribution package or a plain `./configure`.
-5. Runs `scripts/bench_run.sh` while re-checking the box every few seconds. If
-   CI wakes up during the run, the results are discarded.
-6. Appends the results to `history.csv`, keyed by date, commit, profile id and
-   PostgreSQL version, with the raw per-trial timings, and compares them with
-   [`test/bench/drift.sql`](../test/bench/drift.sql).
+5. Runs `scripts/bench_run.sh`, then compares the two builds over seven server
+   starts, while re-checking the box every few seconds. If CI wakes up during
+   the run, the results are discarded.
+6. Appends the timings to `history.csv` and the comparison to `reference.csv`.
 
-The comparison works per scenario on `r = ln(native median / jsonb_delta
-median)`. The harness interleaves the two arms, so anything that slows the
-whole machine slows both and cancels out of `r`; a slower jsonb_delta does not.
-The baseline is the median of `r` over the last 10 verified runs on the same
-profile. A run is a regression when `r` falls more than 4σ below it, where σ is
-the larger of the baseline's spread (1.4826 × MAD) and the noise in the run's
-own raw trials, never less than one microsecond step of the clock. A scenario
-that is noisy from night to night is judged by its own spread. The ratio must
-also have moved by more than 3%: a few nights can agree far more closely than
-nights usually do, and a sub-percent change would then clear 4σ. With fewer than 5 runs on a profile
-there is no verdict yet, so a kernel, CPU setting or PostgreSQL change starts a
-new baseline instead of raising an alarm. A scenario whose arms disagree is
-`unverified`: it fails the run and never enters a baseline.
+The comparison ([`test/bench/reference.sql`](../test/bench/reference.sql)) loads
+both builds into the same server process and alternates their calls in random
+order. Whatever changes from night to night then affects both. Timings stored on
+earlier nights do not have that property: on unchanged code they moved by 3 to
+6%, many scenarios at once, and 4 of 10 nights raised a false alarm. The ratio to
+native SQL does not have it either, and in the `batch_*` scenarios the "native"
+arm is another jsonb_delta function.
+
+A scenario is a regression when all seven starts but one show it more than 4%
+slower than the reference. The rule was chosen by resampling measurements of a
+build against its own copy: no false alarm in 1,500 simulated nights, and 98% of
+10% slowdowns caught on the first night. A scenario whose functions the reference
+lacks is `new`; one whose arms disagree is `unverified` and fails the run.
+
+The alarm repeats every night until the code is faster again or the slowdown is
+accepted, by naming a newer commit in `test/bench/reference_commit`. Do the same
+after a speedup, so that losing it raises an alarm.
 
 | Exit | Meaning |
 |------|---------|
-| 0 | Recorded: no regression, or the baseline is still building |
-| 1 | Recorded: a scenario regressed beyond its noise |
+| 0 | Recorded: no regression |
+| 1 | Recorded: a scenario is slower than with the reference build |
 | 2 | Refused: the box was not quiet; nothing recorded |
 | 3 | The harness self-test failed, or a scenario's arms disagreed |
 | 4 | Setup error (build, cluster, a preloaded library or an assertion build, arguments), or recorded but not pushed |
 
-Results go to the `bench-history` branch: `history.csv`, `profiles/<id>.txt`
-and one report per run in `runs/`. On the box, a systemd user timer
+Results go to the `bench-history` branch: `history.csv`, `reference.csv`,
+`profiles/<id>.txt` and one report per run in `runs/`. On the box, a systemd user timer
 ([`scripts/systemd/`](../scripts/systemd/)) tries three slots a night; the
 first that finds the box quiet records the run. Each run that measured
 something calls a notifier with its exit status; the example one pushes to an

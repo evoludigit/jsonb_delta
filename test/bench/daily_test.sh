@@ -64,13 +64,20 @@ runners_idle
 
 # --- stand-in scenarios --------------------------------------------------------
 mkdir -p "$WORK/fast" "$WORK/slow" "$WORK/disagree" "$WORK/long"
+# stub_arm() stands for a function of the extension. The reference build's takes
+# 2 ms; the installed one takes what the case needs.
 scenario() {  # scenario DIR DELTA_SLEEP_SECONDS [DELTA_RESULT] [N_TRIALS]
     cat > "$1/scenarios_stub.sql" <<EOF
+CREATE FUNCTION stub_arm() RETURNS void LANGUAGE sql AS 'SELECT pg_sleep($2)';
+ALTER EXTENSION jsonb_delta ADD FUNCTION stub_arm();
 SELECT bench.define(name => 'stub_sleep', native_sql => 'SELECT 1, pg_sleep(0.002)',
-                    delta_sql => 'SELECT ${3:-1}, pg_sleep($2)', verify_sql => '',
+                    delta_sql => 'SELECT ${3:-1}, stub_arm()', verify_sql => '',
                     n_trials => ${4:-10}, n_warmup => 1);
 EOF
 }
+cat > "$WORK/reference.sql" <<'EOF'
+CREATE FUNCTION stub_arm() RETURNS void LANGUAGE sql AS 'SELECT pg_sleep(0.002)';
+EOF
 scenario "$WORK/fast" 0.002
 scenario "$WORK/slow" 0.008
 scenario "$WORK/disagree" 0.002 2
@@ -98,8 +105,8 @@ last_notification() { tail -n1 "$NOTIFIED"; }
 # daily OUT [SCENARIO_DIR] [ARGS...]: run the driver with the test doubles.
 daily() {
     local out="$1" scenarios="$2"; shift 2
-    BENCH_SKIP_BUILD=1 BENCH_SYSROOT="$SYSROOT" BENCH_BUSY_PROM="$PROM" BENCH_BUSY_PATTERN="${busy_pattern:-}" \
-    BENCH_ALLOW_ASSERTS="${allow_asserts:-1}" BENCH_SCENARIOS="$scenarios/scenarios_*.sql" BENCH_SAMPLE_SECONDS=0.2 \
+    BENCH_SKIP_BUILD=1 BENCH_REFERENCE_SQL="${reference_sql:-$WORK/reference.sql}" BENCH_STARTS=3 BENCH_SYSROOT="$SYSROOT" BENCH_BUSY_PROM="$PROM" BENCH_BUSY_PATTERN="${busy_pattern:-}" \
+    BENCH_ALLOW_ASSERTS="${allow_asserts:-1}" BENCH_SCENARIOS="$scenarios/scenarios_*.sql" BENCH_SAMPLE_SECONDS="${sample_seconds:-0.2}" \
         "$DAILY" --history "$HISTORY" --work "$WORK/w" --pg-config "$BENCH_PG_CONFIG" \
                  --no-fetch --push --notify "$WORK/notify" "$@" >"$out.log" 2>&1
     echo $? > "$out.status"
@@ -114,7 +121,7 @@ C3="$(git -C "$REPO_ROOT" rev-parse HEAD~2)"
 
 echo "bench_daily.sh"
 
-# --- first run: recorded, baseline building ------------------------------------
+# --- first run: recorded, no slower than the reference -------------------------
 daily "$WORK/first" "$WORK/fast" --commit "$C1"
 check "a first run on a quiet box exits 0" test "$(status_of "$WORK/first")" = 0
 show_log_on_fail "$WORK/first" 0
@@ -127,8 +134,9 @@ profile_id="$(BENCH_SYSROOT="$SYSROOT" "$REPO_ROOT/scripts/bench_profile.sh" --p
 check "the row is keyed by the machine profile" grep -q ",$profile_id," "$HISTORY/history.csv"
 check "the machine profile is stored once" test -s "$HISTORY/profiles/$profile_id.txt"
 check "a run report is written" bash -c "ls '$HISTORY'/runs/*-${C1:0:12}-*.txt >/dev/null 2>&1"
-check "the report says the baseline is still building" \
-    bash -c "grep -q 'baseline' '$HISTORY'/runs/*-${C1:0:12}-*.txt"
+check "the report compares it with the reference build" \
+    bash -c "grep -q 'stub_sleep *| ok ' '$HISTORY'/runs/*-${C1:0:12}-*.txt"
+check "reference.csv records the comparison" test "$(grep -c ',stub_sleep,ok,' "$HISTORY/reference.csv")" = 1
 check "the run is committed to the history repository" \
     test "$(git -C "$HISTORY" rev-list --count HEAD 2>/dev/null)" = 1
 check "the history explains that its numbers are internal" \
@@ -146,20 +154,12 @@ check "it records nothing new" test "$(rows)" = 1
 check "it says the run is already recorded" grep -qi 'already recorded' "$WORK/again.log"
 check "an already-recorded run notifies nobody" test "$(notifications)" = 1
 
-# --- five earlier nights, then a regression ------------------------------------
-# Copy the first run back in time so the next run has a baseline of six.
-first_row="$(tail -n1 "$HISTORY/history.csv")"
-for d in 1 2 3 4 5; do
-    day="$(date -u -d "-$d day" +%F)"
-    awk -F, -v OFS=, -v day="$day" '{ $1 = day; $2 = day "T03:40:00Z"; print }' \
-        <<<"$first_row" >> "$HISTORY/history.csv"
-done
-
+# --- a regression -----------------------------------------------------------------
 daily "$WORK/slow" "$WORK/slow" --commit "$C2"
 check "a run whose jsonb_delta arm slowed down exits 1" test "$(status_of "$WORK/slow")" = 1
 show_log_on_fail "$WORK/slow" 1
 check "it names the regressed scenario" grep -q 'regression.*stub_sleep\|stub_sleep.*regression' "$WORK/slow.log"
-check "the regression is still recorded" test "$(rows)" = 7
+check "the regression is still recorded" test "$(rows)" = 2
 check "the notifier hears exit 1 and the scenario" \
     bash -c "[[ '$(last_notification)' == 1\ *stub_sleep* ]]"
 
@@ -168,8 +168,22 @@ daily "$WORK/bad" "$WORK/disagree" --commit "$C3"
 check "a run with disagreeing arms exits 3" test "$(status_of "$WORK/bad")" = 3
 show_log_on_fail "$WORK/bad" 3
 check "it says UNVERIFIED" grep -q 'UNVERIFIED' "$WORK/bad.log"
-check "the unverified run is recorded (and kept out of baselines)" test "$(rows)" = 8
+check "the unverified run is recorded" test "$(rows)" = 3
 check "the notifier hears exit 3" bash -c "[[ '$(last_notification)' == 3\ * ]]"
+
+# --- a scenario the reference build cannot run --------------------------------------
+echo 'SELECT 1;' > "$WORK/empty.sql"
+reference_sql="$WORK/empty.sql" daily "$WORK/new" "$WORK/fast" --commit HEAD~6
+check "a scenario for a function the reference lacks is no failure" test "$(status_of "$WORK/new")" = 0
+show_log_on_fail "$WORK/new" 0
+check "it is reported as new" grep -q '1 new' "$WORK/new.log"
+
+# --- the comparison itself fails ------------------------------------------------------
+rows_before="$(rows)"
+echo 'SELECT no_such_function();' > "$WORK/broken.sql"
+reference_sql="$WORK/broken.sql" daily "$WORK/broken" "$WORK/fast" --commit HEAD~7
+check "a reference build that cannot be loaded exits 4" test "$(status_of "$WORK/broken")" = 4
+check "and records nothing" test "$(rows)" = "$rows_before"
 notified_before_refusals="$(notifications)"
 
 # --- the box is not quiet: refuse, record nothing --------------------------------
@@ -255,6 +269,18 @@ else
     check "a release-built server is measured without BENCH_ALLOW_ASSERTS" test "$(status_of "$WORK/asserts")" = 0
     show_log_on_fail "$WORK/asserts" 0
 fi
+
+# --- the lock ends with the run ------------------------------------------------------
+# A server that kept the lock open would make the next run believe that another
+# one is in progress.
+: > "$WORK/lock_seen"
+cat > "$WORK/fast/scenarios_lock.sql" <<EOF
+\\! readlink /proc/\$(head -n1 "$WORK/w/pgdata/postmaster.pid")/fd/9 >> "$WORK/lock_seen"
+EOF
+sample_seconds=30 daily "$WORK/lockfd" "$WORK/fast" --commit HEAD~8
+check "the lock is free as soon as the run ends" flock -n "$WORK/w/lock" true
+check "the server does not hold the run's lock" bash -c "! grep -q 'w/lock' '$WORK/lock_seen'"
+rm "$WORK/fast/scenarios_lock.sql"
 
 # --- argument errors ----------------------------------------------------------------
 "$DAILY" --bogus >/dev/null 2>&1
