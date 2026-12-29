@@ -99,7 +99,7 @@ jobs:
           PG_PORT=$(sudo pg_lsclusters -h | grep "^${{ matrix.pg-version }} main" | awk '{print $3}')
           for encoding in LATIN1 SQL_ASCII; do
             sudo -u postgres psql -p "$PG_PORT" -v ON_ERROR_STOP=1 \
-              -c "CREATE DATABASE test_$encoding ENCODING '$encoding' LOCALE 'C' TEMPLATE template0;"
+              -c "CREATE DATABASE \"test_$encoding\" ENCODING '$encoding' LOCALE 'C' TEMPLATE template0;"
             sudo -u postgres psql -p "$PG_PORT" -d "test_$encoding" -v ON_ERROR_STOP=1 \
               -c "CREATE EXTENSION jsonb_delta;" -f test/encoding_required.sql
           done
