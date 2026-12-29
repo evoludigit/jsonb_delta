@@ -5,7 +5,12 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-## [Unreleased]
+## [0.5.0]
+
+Exact values, limits on what a call may use, and strict arguments. **The SQL
+contract does not change**: the 16 functions keep their signatures. Some calls
+that were accepted now raise an error; see Changed.
+
 
 ### Added
 
@@ -53,7 +58,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
-- **The database must use UTF-8.** In any other, every function raises an error.
+- **The database must use UTF-8.** In any other, every function raises an error,
+  and so do `CREATE EXTENSION` and `ALTER EXTENSION ... UPDATE`.
   Before, `jsonb_apply_changeset` and `jsonb_extract_id` replaced non-ASCII
   characters with `U+FFFD` there (#52), and non-ASCII `text` arguments were
   refused. See [Database Encoding](docs/COMPATIBILITY.md#database-encoding) to

@@ -24,6 +24,14 @@ fn require_utf8() {
     }
 }
 
+// Creating the extension fails where its functions would, rather than succeeding and
+// leaving the first call to fail. The upgrade script does the same.
+extension_sql!(
+    "SELECT jsonb_merge_shallow('{}', '{}');",
+    name = "require_utf8",
+    finalize,
+);
+
 impl RawJsonb {
     pub const fn as_ptr(&self) -> *mut pg_sys::Jsonb {
         self.0
