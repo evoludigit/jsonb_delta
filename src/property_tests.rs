@@ -63,7 +63,7 @@ mod property_tests {
         // Create a deeply nested JSONB structure
         let mut deep = val.0;
         for _ in 0..1010 {
-            // Exceed MAX_JSONB_DEPTH (1000)
+            // Exceed MAX_JSONB_DEPTH
             deep = Value::Object(serde_json::Map::from_iter([("nested".to_string(), deep)]));
         }
 

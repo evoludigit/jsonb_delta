@@ -39,7 +39,7 @@ pub enum PathSegment {
 /// - A bracket is not closed or not opened (e.g., `a[1`, `a]`)
 /// - It starts or ends with a dot, or a dot precedes a bracket (e.g., `a.[0]`)
 /// - A key follows an index without a dot (e.g., `a[0]b`)
-/// - It has more than 1000 segments
+/// - It has more than 200 segments
 ///
 /// # Examples
 /// ```
@@ -365,10 +365,10 @@ mod tests {
     #[test]
     fn test_path_length_is_limited() {
         let path = |n: usize| vec!["a"; n].join(".");
-        assert_eq!(parse_path(&path(1000)).unwrap().len(), 1000);
-        assert!(parse_path(&path(1001)).is_err());
+        assert_eq!(parse_path(&path(200)).unwrap().len(), 200);
+        assert!(parse_path(&path(201)).is_err());
 
-        let long = vec![PathSegment::Key("a".into()); 1001];
+        let long = vec![PathSegment::Key("a".into()); 201];
         assert!(set_path(&mut json!({}), &long[1..], json!(1)).is_ok());
         assert!(set_path(&mut json!({}), &long, json!(1)).is_err());
     }

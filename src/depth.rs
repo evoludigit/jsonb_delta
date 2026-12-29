@@ -9,7 +9,7 @@ use std::borrow::Cow;
 use serde_json::Value;
 
 /// Maximum nesting depth of a document that this crate's own code recurses into.
-pub const MAX_JSONB_DEPTH: usize = 1000;
+pub const MAX_JSONB_DEPTH: usize = 200;
 
 /// Maximum number of segments in a path. Rebuilding a document recurses once per
 /// segment.
@@ -221,10 +221,10 @@ mod tests {
         assert!(result.is_err());
         let err_msg = result.unwrap_err();
         assert!(err_msg.contains("JSONB nesting too deep"));
-        assert!(err_msg.contains("max 1000"));
+        assert!(err_msg.contains("max 200"));
         // NEW: assert the actual depth appears in the message
         assert!(
-            err_msg.contains("1001") || err_msg.contains("found depth"),
+            err_msg.contains("201") || err_msg.contains("found depth"),
             "error should report the actual depth, got: {err_msg}"
         );
     }

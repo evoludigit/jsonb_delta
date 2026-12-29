@@ -3,23 +3,23 @@ jsonb_apply_changeset
     NULL: NULL
     5: {"o": 1}
     [1]: {"o": 1}
-    1000 levels: ok
-    1001 levels: ERROR: JSONB nesting too deep (max 1000, found depth 1001)
-    5000 levels: ERROR: JSONB nesting too deep (max 1000, found depth 1001)
+    200 levels: ok
+    201 levels: ERROR: JSONB nesting too deep (max 200, found depth 201)
+    5000 levels: ERROR: JSONB nesting too deep (max 200, found depth 201)
   ops
     NULL: NULL
     5: ERROR: ops argument must be a JSONB array, got: number
     [1]: ERROR: changeset op #0 must be an object, got: number
-    1000 levels: ok
-    1001 levels: ERROR: JSONB nesting too deep (max 1000, found depth 1001)
-    5000 levels: ERROR: JSONB nesting too deep (max 1000, found depth 1001)
+    200 levels: ok
+    201 levels: ERROR: JSONB nesting too deep (max 200, found depth 201)
+    5000 levels: ERROR: JSONB nesting too deep (max 200, found depth 201)
 jsonb_array_contains_id
   data
     NULL: NULL
     5: false
     [1]: false
-    1000 levels: ok
-    1001 levels: ok
+    200 levels: ok
+    201 levels: ok
     5000 levels: ok
   array_path
     NULL: NULL
@@ -29,16 +29,16 @@ jsonb_array_contains_id
     NULL: NULL
     5: false
     [1]: false
-    1000 levels: ok
-    1001 levels: ok
+    200 levels: ok
+    201 levels: ok
     5000 levels: ok
 jsonb_array_delete_where
   target
     NULL: NULL
     5: ERROR: target argument must be a JSONB object, got: number
     [1]: ERROR: target argument must be a JSONB object, got: array
-    1000 levels: ok
-    1001 levels: ok
+    200 levels: ok
+    201 levels: ok
     5000 levels: ok
   array_path
     NULL: NULL
@@ -48,16 +48,16 @@ jsonb_array_delete_where
     NULL: NULL
     5: {"o": {}, "items": [{"id": 1}]}
     [1]: {"o": {}, "items": [{"id": 1}]}
-    1000 levels: ok
-    1001 levels: ok
+    200 levels: ok
+    201 levels: ok
     5000 levels: ok
 jsonb_array_insert_where
   target
     NULL: NULL
     5: ERROR: target argument must be a JSONB object, got: number
     [1]: ERROR: target argument must be a JSONB object, got: array
-    1000 levels: ok
-    1001 levels: ok
+    200 levels: ok
+    201 levels: ok
     5000 levels: ok
   array_path
     NULL: NULL
@@ -65,8 +65,8 @@ jsonb_array_insert_where
     NULL: NULL
     5: {"o": {}, "items": [{"id": 1}, 5]}
     [1]: {"o": {}, "items": [{"id": 1}, [1]]}
-    1000 levels: ok
-    1001 levels: ok
+    200 levels: ok
+    201 levels: ok
     5000 levels: ok
   sort_key
     NULL: {"o": {}, "items": [{"id": 1}, {"id": 0}]}
@@ -75,8 +75,8 @@ jsonb_array_insert_where
 jsonb_array_update_multi_row
   targets
     NULL: NULL
-    1000 levels: ok
-    1001 levels: ok
+    200 levels: ok
+    201 levels: ok
     5000 levels: ok
   array_path
     NULL: NULL
@@ -86,23 +86,23 @@ jsonb_array_update_multi_row
     NULL: NULL
     5: {"items": [{"id": 1}]}
     [1]: {"items": [{"id": 1}]}
-    1000 levels: ok
-    1001 levels: ok
+    200 levels: ok
+    201 levels: ok
     5000 levels: ok
   updates
     NULL: NULL
     5: ERROR: updates argument must be a JSONB object, got: number
     [1]: ERROR: updates argument must be a JSONB object, got: array
-    1000 levels: ok
-    1001 levels: ok
+    200 levels: ok
+    201 levels: ok
     5000 levels: ok
 jsonb_array_update_where
   target
     NULL: NULL
     5: ERROR: target argument must be a JSONB object, got: number
     [1]: ERROR: target argument must be a JSONB object, got: array
-    1000 levels: ok
-    1001 levels: ok
+    200 levels: ok
+    201 levels: ok
     5000 levels: ok
   array_path
     NULL: NULL
@@ -112,23 +112,23 @@ jsonb_array_update_where
     NULL: NULL
     5: {"o": {}, "items": [{"id": 1}]}
     [1]: {"o": {}, "items": [{"id": 1}]}
-    1000 levels: ok
-    1001 levels: ok
+    200 levels: ok
+    201 levels: ok
     5000 levels: ok
   updates
     NULL: NULL
     5: ERROR: updates argument must be a JSONB object, got: number
     [1]: ERROR: updates argument must be a JSONB object, got: array
-    1000 levels: ok
-    1001 levels: ok
+    200 levels: ok
+    201 levels: ok
     5000 levels: ok
 jsonb_array_update_where_batch
   target
     NULL: NULL
     5: ERROR: target argument must be a JSONB object, got: number
     [1]: ERROR: target argument must be a JSONB object, got: array
-    1000 levels: ok
-    1001 levels: ok
+    200 levels: ok
+    201 levels: ok
     5000 levels: ok
   array_path
     NULL: NULL
@@ -138,31 +138,31 @@ jsonb_array_update_where_batch
     NULL: NULL
     5: ERROR: updates_array must be a JSONB array
     [1]: {"o": {}, "items": [{"id": 1}]}
-    1000 levels: ok
-    1001 levels: ok
+    200 levels: ok
+    201 levels: ok
     5000 levels: ok
 jsonb_deep_merge
   target
     NULL: NULL
     5: {"x": 2}
     [1]: {"x": 2}
-    1000 levels: ok
-    1001 levels: ok
+    200 levels: ok
+    201 levels: ok
     5000 levels: ok
   source
     NULL: NULL
     5: 5
     [1]: [1]
-    1000 levels: ok
-    1001 levels: ERROR: JSONB nesting too deep (max 1000, found depth 1001)
-    5000 levels: ERROR: JSONB nesting too deep (max 1000, found depth 1001)
+    200 levels: ok
+    201 levels: ERROR: JSONB nesting too deep (max 200, found depth 201)
+    5000 levels: ERROR: JSONB nesting too deep (max 200, found depth 201)
 jsonb_delta_array_update_where_path
   target
     NULL: NULL
     5: ERROR: Array path 'items' does not exist in document
     [1]: ERROR: Array path 'items' does not exist in document
-    1000 levels: ok
-    1001 levels: ok
+    200 levels: ok
+    201 levels: ok
     5000 levels: ok
   array_key
     NULL: NULL
@@ -172,8 +172,8 @@ jsonb_delta_array_update_where_path
     NULL: NULL
     5: {"o": {}, "items": [{"id": 1}]}
     [1]: {"o": {}, "items": [{"id": 1}]}
-    1000 levels: ok
-    1001 levels: ok
+    200 levels: ok
+    201 levels: ok
     5000 levels: ok
   update_path
     NULL: NULL
@@ -181,16 +181,16 @@ jsonb_delta_array_update_where_path
     NULL: NULL
     5: {"o": {}, "items": [{"a": {"b": 5}, "id": 1}]}
     [1]: {"o": {}, "items": [{"a": {"b": [1]}, "id": 1}]}
-    1000 levels: ok
-    1001 levels: ok
+    200 levels: ok
+    201 levels: ok
     5000 levels: ok
 jsonb_delta_set_path
   target
     NULL: NULL
     5: {"o": {"x": {"x": 2}}}
     [1]: {"o": {"x": {"x": 2}}}
-    1000 levels: ok
-    1001 levels: ok
+    200 levels: ok
+    201 levels: ok
     5000 levels: ok
   path
     NULL: NULL
@@ -198,16 +198,16 @@ jsonb_delta_set_path
     NULL: NULL
     5: {"o": {"x": 5}, "items": [{"id": 1}]}
     [1]: {"o": {"x": [1]}, "items": [{"id": 1}]}
-    1000 levels: ok
-    1001 levels: ok
+    200 levels: ok
+    201 levels: ok
     5000 levels: ok
 jsonb_extract_id
   data
     NULL: NULL
     5: NULL
     [1]: NULL
-    1000 levels: ok
-    1001 levels: ok
+    200 levels: ok
+    201 levels: ok
     5000 levels: ok
   key
     NULL: NULL
@@ -216,15 +216,15 @@ jsonb_merge_at_path
     NULL: NULL
     5: ERROR: Path navigation failed: expected object at [], got: number
     [1]: ERROR: Path navigation failed: expected object at [], got: array
-    1000 levels: ok
-    1001 levels: ok
+    200 levels: ok
+    201 levels: ok
     5000 levels: ok
   source
     NULL: NULL
     5: ERROR: source argument must be a JSONB object, got: number
     [1]: ERROR: source argument must be a JSONB object, got: array
-    1000 levels: ok
-    1001 levels: ok
+    200 levels: ok
+    201 levels: ok
     5000 levels: ok
   path
     NULL: NULL
@@ -233,30 +233,30 @@ jsonb_merge_shallow
     NULL: NULL
     5: ERROR: target argument must be a JSONB object, got: number
     [1]: ERROR: target argument must be a JSONB object, got: array
-    1000 levels: ok
-    1001 levels: ok
+    200 levels: ok
+    201 levels: ok
     5000 levels: ok
   source
     NULL: NULL
     5: ERROR: source argument must be a JSONB object, got: number
     [1]: ERROR: source argument must be a JSONB object, got: array
-    1000 levels: ok
-    1001 levels: ok
+    200 levels: ok
+    201 levels: ok
     5000 levels: ok
 jsonb_smart_patch_array
   target
     NULL: NULL
     5: ERROR: target argument must be a JSONB object, got: number
     [1]: ERROR: target argument must be a JSONB object, got: array
-    1000 levels: ok
-    1001 levels: ok
+    200 levels: ok
+    201 levels: ok
     5000 levels: ok
   source
     NULL: NULL
     5: ERROR: source argument must be a JSONB object, got: number
     [1]: ERROR: source argument must be a JSONB object, got: array
-    1000 levels: ok
-    1001 levels: ok
+    200 levels: ok
+    201 levels: ok
     5000 levels: ok
   array_path
     NULL: NULL
@@ -266,23 +266,23 @@ jsonb_smart_patch_array
     NULL: NULL
     5: {"o": {}, "items": [{"id": 1}]}
     [1]: {"o": {}, "items": [{"id": 1}]}
-    1000 levels: ok
-    1001 levels: ok
+    200 levels: ok
+    201 levels: ok
     5000 levels: ok
 jsonb_smart_patch_nested
   target
     NULL: NULL
     5: ERROR: Path navigation failed: expected object at [], got: number
     [1]: ERROR: Path navigation failed: expected object at [], got: array
-    1000 levels: ok
-    1001 levels: ok
+    200 levels: ok
+    201 levels: ok
     5000 levels: ok
   source
     NULL: NULL
     5: ERROR: source argument must be a JSONB object, got: number
     [1]: ERROR: source argument must be a JSONB object, got: array
-    1000 levels: ok
-    1001 levels: ok
+    200 levels: ok
+    201 levels: ok
     5000 levels: ok
   path
     NULL: NULL
@@ -291,13 +291,13 @@ jsonb_smart_patch_scalar
     NULL: NULL
     5: ERROR: target argument must be a JSONB object, got: number
     [1]: ERROR: target argument must be a JSONB object, got: array
-    1000 levels: ok
-    1001 levels: ok
+    200 levels: ok
+    201 levels: ok
     5000 levels: ok
   source
     NULL: NULL
     5: ERROR: source argument must be a JSONB object, got: number
     [1]: ERROR: source argument must be a JSONB object, got: array
-    1000 levels: ok
-    1001 levels: ok
+    200 levels: ok
+    201 levels: ok
     5000 levels: ok

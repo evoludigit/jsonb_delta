@@ -197,9 +197,9 @@ mod tests {
     /// Nested objects take far more memory than their stored size.
     #[pg_test]
     fn copies_of_nested_objects_count_what_they_take() {
-        let nested = r#"(repeat('{"a":', 500) || '1' || repeat('}', 500))::jsonb"#;
+        let nested = r#"(repeat('{"a":', 190) || '1' || repeat('}', 190))::jsonb"#;
         assert_eq!(
-            error_of(&update_all(2_000, nested)),
+            error_of(&update_all(5_000, nested)),
             format!("changeset op #0 (array_update_all): {TOO_MUCH_MEMORY}")
         );
     }
@@ -234,8 +234,8 @@ mod tests {
             for segment in [".a", "[0]"] {
                 let query = format!(
                     "SELECT jsonb_apply_changeset('{{}}', jsonb_agg(jsonb_build_object(
-                        {op}, 'path', 'k' || i || repeat('{segment}', 999))))
-                       FROM generate_series(1, 1000) i"
+                        {op}, 'path', 'k' || i || repeat('{segment}', 199))))
+                       FROM generate_series(1, 5000) i"
                 );
                 let error = error_of(&query);
                 assert!(error.ends_with(TOO_MUCH_MEMORY), "{op}: {error}");
@@ -275,9 +275,9 @@ mod tests {
     fn recursion_respects_max_stack_depth() {
         Spi::run(
             r#"CREATE TEMP TABLE deep AS SELECT
-                (repeat('{"a":', 900) || '1' || repeat('}', 900))::jsonb AS doc,
-                array_fill('a'::text, ARRAY[900]) AS path,
-                'a' || repeat('.a', 900) || '[60000][60000]' AS padded"#,
+                (repeat('{"a":', 195) || '1' || repeat('}', 195))::jsonb AS doc,
+                array_fill('a'::text, ARRAY[195]) AS path,
+                'a' || repeat('.a', 194) || '[60000][60000]' AS padded"#,
         )
         .expect("SPI ok");
         for (call, otherwise) in [

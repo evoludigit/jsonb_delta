@@ -20,7 +20,7 @@ that were accepted now raise an error; see Changed.
 
 ### Fixed
 
-- `jsonb_merge_at_path` and `jsonb_smart_patch_nested` limit `path` to 1,000
+- `jsonb_merge_at_path` and `jsonb_smart_patch_nested` limit `path` to 200
   elements. A path of some thousands of elements overflowed the stack and
   crashed the server.
 - `jsonb_apply_changeset` no longer alters values the changeset does not touch
@@ -72,9 +72,11 @@ that were accepted now raise an error; see Changed.
 - `jsonb_array_insert_where` returns NULL when `target`, `array_path` or
   `new_element` is NULL, as the other functions do, instead of raising an error.
 - `jsonb_array_update_where`, `jsonb_delta_set_path` and
-  `jsonb_delta_array_update_where_path` accept new values nested deeper than
-  1,000 levels. The limit remains for `jsonb_apply_changeset` and for the
-  `source` of `jsonb_deep_merge`, which recurse (#30).
+  `jsonb_delta_array_update_where_path` accept new values however deeply
+  they are nested. They copy them without recursing (#30).
+- `jsonb_apply_changeset` and the `source` of `jsonb_deep_merge` accept 200 levels
+  of nesting, and a path may have 200 segments. The limit was 1,000, which took
+  more than half of the default stack.
 - A `sort_order` other than `ASC` and `DESC` raises an error. It meant `DESC`. In
   `jsonb_apply_changeset`, so does a `sort_key` or `sort_order` that is not a
   string; it was ignored.

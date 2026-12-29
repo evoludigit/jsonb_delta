@@ -506,7 +506,7 @@ mod tests {
     }
 
     /// The binary version is the first to actually enforce the documented
-    /// 1000-level depth cap. The serde original cannot reach its own guard: the
+    /// 200-level depth cap. The serde original cannot reach its own guard: the
     /// argument is parsed through pgrx's `JsonB`, whose `serde_json` parse trips
     /// its ~128-level recursion limit ("recursion limit exceeded") long before
     /// `validate_depth` runs. Walking the binary form has no such parse limit,
@@ -515,23 +515,22 @@ mod tests {
     /// pinned divergence, in the spirit of the numeric-scale ones above.
     #[pg_test]
     fn deep_merge_enforces_documented_depth_limit() {
-        let out = outcome(
-            r#"jsonb_deep_merge('{}',(repeat('{"a":',1001)||'1'||repeat('}',1001))::jsonb)"#,
-        );
+        let out =
+            outcome(r#"jsonb_deep_merge('{}',(repeat('{"a":',201)||'1'||repeat('}',201))::jsonb)"#);
         assert_eq!(
             out,
-            "ERROR: JSONB nesting too deep (max 1000, found depth 1001)"
+            "ERROR: JSONB nesting too deep (max 200, found depth 201)"
         );
     }
 
-    /// The flip side of the divergence: a 300-level document is past serde's
-    /// parse limit but within the 1000-level cap, so the serde original errors
+    /// The flip side of the divergence: a 180-level document is past serde's
+    /// parse limit but within the 200-level cap, so the serde original errors
     /// where the binary version merges. `deep_merge(a, a) == a` for any all-object
     /// document, which is what the recursion must produce.
     #[pg_test]
     fn deep_merge_handles_depth_serde_cannot_parse() {
         let ok = Spi::get_one::<bool>(
-            r#"WITH a(v) AS (SELECT (repeat('{"a":',300)||'1'||repeat('}',300))::jsonb)
+            r#"WITH a(v) AS (SELECT (repeat('{"a":',180)||'1'||repeat('}',180))::jsonb)
                SELECT jsonb_deep_merge(v, v) = v FROM a"#,
         )
         .expect("SPI ok")

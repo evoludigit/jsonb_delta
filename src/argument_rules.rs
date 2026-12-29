@@ -205,7 +205,7 @@ mod tests {
                         ));
                     }
                 }
-                for levels in [1000, 1001, 5000] {
+                for levels in [200, 201, 5000] {
                     let result = call(&deepened(name, valid, levels));
                     let result = if result.starts_with("ERROR") {
                         &result
@@ -243,9 +243,9 @@ mod tests {
                     r#"SELECT {function}('{{}}', '{{"x":1}}', array_fill('a'::text, ARRAY[{n}]))"#
                 ))
             };
-            assert_eq!(call(1000), "");
-            for n in [1001, 100_000] {
-                assert_eq!(call(n), "Invalid path: path has more than 1000 segments");
+            assert_eq!(call(200), "");
+            for n in [201, 100_000] {
+                assert_eq!(call(n), "Invalid path: path has more than 200 segments");
             }
         }
     }
@@ -270,12 +270,12 @@ mod tests {
             r#"SELECT count(*) FROM regexp_matches(
                  jsonb_apply_changeset('{}', jsonb_build_array(jsonb_build_object(
                      'op', 'deep_merge',
-                     'path', to_jsonb(array_fill('a'::text, ARRAY[1000])),
-                     'value', (repeat('{"a":', 998) || '1' || repeat('}', 998))::jsonb
+                     'path', to_jsonb(array_fill('a'::text, ARRAY[200])),
+                     'value', (repeat('{"a":', 198) || '1' || repeat('}', 198))::jsonb
                  )))::text, '\{', 'g')"#,
         )
         .expect("SPI ok");
-        assert_eq!(depth, Some(1998));
+        assert_eq!(depth, Some(398));
     }
 
     #[pg_test]

@@ -469,11 +469,11 @@ Beyond these, a function raises an error.
 
 | Limit | Applies to |
 |---|---|
-| 1,000 segments in a path, whether `text` or array | Every path |
+| 200 segments in a path, whether `text` or array | Every path |
 | 256 bytes in a key of a path | Paths given as `text` |
 | Array index below 100,000 | Every path |
 | 100,000 `null`s added in one call to reach indexes beyond the end of arrays | Every path |
-| 1,000 levels of nesting | The document and operations of `jsonb_apply_changeset`, and the `source` of `jsonb_deep_merge` |
+| 200 levels of nesting | The document and operations of `jsonb_apply_changeset`, and the `source` of `jsonb_deep_merge` |
 | 10,000 operations | `jsonb_apply_changeset` |
 | 512 MB of memory beyond what the arguments take: for copies of a value into several elements, containers created along paths, and numbers written out in full | `jsonb_apply_changeset` and, for the copies, `jsonb_array_update_where_batch` |
 

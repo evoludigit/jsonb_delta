@@ -608,9 +608,9 @@ mod unit_tests {
     fn the_deepest_changeset_fits_the_stack_reserve() {
         let nested = |levels| (0..levels).fold(json!(1), |inner, _| json!({ "a": inner }));
         let mut path = vec!["b"];
-        path.extend(["a"; 998]);
+        path.extend(["a"; crate::depth::MAX_PATH_SEGMENTS - 2]);
         // Frames are several times larger without optimization.
-        let reserve = if cfg!(debug_assertions) { 2048 } else { 400 };
+        let reserve = if cfg!(debug_assertions) { 512 } else { 128 };
         std::thread::Builder::new()
             .stack_size(reserve * 1024)
             .spawn(move || {
@@ -836,6 +836,6 @@ mod unit_tests {
                 .unwrap(),
         )
         .unwrap_err();
-        assert!(err.contains("more than 1000 segments"), "{err}");
+        assert!(err.contains("more than 200 segments"), "{err}");
     }
 }

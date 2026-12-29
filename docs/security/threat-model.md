@@ -28,7 +28,7 @@ such mistakes; nothing proves their absence.
 
 A document nested deeply enough overflows the stack of code that recurses, which crashes the server.
 
-- Functions that recurse refuse more than 1,000 levels. Paths have at most 1,000 segments.
+- Functions that recurse refuse more than 200 levels. Paths have at most 200 segments.
 - The other functions do not recurse into documents.
 
 ### Exhausted memory or time
