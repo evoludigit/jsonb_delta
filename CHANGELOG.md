@@ -9,6 +9,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- `jsonb_merge_at_path` and `jsonb_smart_patch_nested` limit `path` to 1,000
+  elements. A path of some thousands of elements overflowed the stack and
+  crashed the server.
 - `jsonb_apply_changeset` no longer alters values the changeset does not touch
   (#52). Large integers, long decimals and very large exponents were rounded or
   turned into `null`, and trailing zeros were dropped (`1.50` became `1.5`).
@@ -26,6 +29,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- Malformed paths raise an error (#29). `a[1`, `a.`, `.a`, `a.[0]`, `a[0]b` and
+  `a[+1]` were accepted and read as `a[1]`, `a`, `a`, `a[0]`, `a[0].b` and `a[1]`.
+- A NULL element in the `path` array of `jsonb_merge_at_path` or
+  `jsonb_smart_patch_nested` raises an error. It was skipped, so the merge
+  happened at another place than the one given.
+- `jsonb_array_insert_where` returns NULL when `target`, `array_path` or
+  `new_element` is NULL, as the other functions do, instead of raising an error.
+- `jsonb_array_update_where`, `jsonb_delta_set_path` and
+  `jsonb_delta_array_update_where_path` accept new values nested deeper than
+  1,000 levels. The limit remains for `jsonb_apply_changeset` and for the
+  `source` of `jsonb_deep_merge`, which recurse (#30).
+- Error messages quote at most 100 characters of a path, and name the type found
+  wherever an object is required.
 - `jsonb_array_update_where_batch` looks updates up by key instead of scanning
   them for each element: 4,000 updates on 20,000 elements take 0.05 s instead of
   11 s.

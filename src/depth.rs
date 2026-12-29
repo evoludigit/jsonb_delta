@@ -1,14 +1,40 @@
-// jsonb_delta - Depth Validation Module
-//
-// Security module for preventing stack overflow attacks via deeply nested JSONB.
-// Implements configurable depth limits with clear error messages.
-//
-// Security module for preventing stack overflow attacks via deeply nested JSONB
+//! Limits on nesting, path length, array indexes and memory.
+//!
+//! Nesting is limited only where this crate's own code recurses: `PostgreSQL`
+//! guards its own recursion, but knows nothing of ours, and overflowing the stack
+//! of one backend restarts the whole server.
+
+use std::borrow::Cow;
 
 use serde_json::Value;
 
-/// Maximum allowed JSONB nesting depth to prevent stack overflow attacks
+/// Maximum nesting depth of a document that this crate's own code recurses into.
 pub const MAX_JSONB_DEPTH: usize = 1000;
+
+/// Maximum number of segments in a path. Rebuilding a document recurses once per
+/// segment.
+pub const MAX_PATH_SEGMENTS: usize = MAX_JSONB_DEPTH;
+
+/// Return `Err` if a path of `count` segments is too long.
+///
+/// # Errors
+/// Returns an error string if `count` exceeds [`MAX_PATH_SEGMENTS`].
+pub fn validate_path_length(count: usize) -> Result<(), String> {
+    if count > MAX_PATH_SEGMENTS {
+        return Err(format!("path has more than {MAX_PATH_SEGMENTS} segments"));
+    }
+    Ok(())
+}
+
+/// `text` as quoted in an error message: whole if short, else its beginning.
+pub fn excerpt(text: &str) -> Cow<'_, str> {
+    const MAX_CHARS: usize = 100;
+    text.char_indices()
+        .nth(MAX_CHARS)
+        .map_or(Cow::Borrowed(text), |(end, _)| {
+            Cow::Owned(format!("{}...", &text[..end]))
+        })
+}
 
 /// Maximum number of elements allowed in a single JSONB array.
 /// Prevents OOM attacks via large index padding (e.g., arr[999999999]).

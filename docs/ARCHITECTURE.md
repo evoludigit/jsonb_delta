@@ -46,7 +46,7 @@ Array manipulation functions:
 Security validation:
 
 - `validate_depth()`: Prevents DoS via deeply nested JSONB
-- `MAX_JSONB_DEPTH = 1000`: Configurable nesting limit
+- `MAX_JSONB_DEPTH = 1000`: nesting limit where our own code recurses
 - `get_max_depth()`: Analysis utility for testing
 
 ### Module Dependencies
@@ -227,7 +227,7 @@ This allows PostgreSQL to use parallel query plans for large updates.
 
 ```rust
 if !target.is_object() {
-    error!("target argument must be a JSONB object, got {:?}", target.type());
+    error!("target argument must be a JSONB object, got: {}", jsonb_type_name(target));
 }
 ```
 

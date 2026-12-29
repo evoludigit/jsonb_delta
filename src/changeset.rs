@@ -22,7 +22,7 @@ use pgrx::JsonB;
 use serde_json::{Map, Value};
 
 use crate::array_ops::{find_insertion_point, validate_match_key};
-use crate::depth::{min_stored_size, Allowance};
+use crate::depth::{excerpt, min_stored_size, validate_path_length, Allowance};
 use crate::find_element_by_match;
 use crate::number::{add_numbers, values_equal};
 use crate::path::{ensure_array_capacity, parse_path, set_path_within, PathSegment};
@@ -31,13 +31,6 @@ use crate::{validate_depth, value_type_name, MAX_JSONB_DEPTH};
 /// Maximum number of operations accepted in a single changeset (`DoS` guard: bounds the
 /// total work of one call, since the ops array is otherwise attacker-controlled).
 pub const MAX_CHANGESET_OPS: usize = 10_000;
-
-/// Maximum number of path segments in a single op path.
-///
-/// Fixes finding S1: `parse_path` itself imposes no segment-count limit, so a long dotted
-/// path can build a document deeper than `MAX_JSONB_DEPTH` and feed serde's unbounded
-/// output-serialization recursion. We cap it here at the depth limit.
-const MAX_PATH_SEGMENTS: usize = MAX_JSONB_DEPTH;
 
 /// Apply an ordered list of surgical edits to `doc` in place.
 ///
@@ -115,7 +108,10 @@ pub fn apply_op(
         "array_upsert" => apply_array_upsert(doc, op_obj, i, allowance),
         "array_delete" => apply_array_delete(doc, op_obj, i),
         "array_insert" => apply_array_insert(doc, op_obj, i, allowance),
-        other => Err(format!("changeset op #{i} has unknown op type: {other}")),
+        other => Err(format!(
+            "changeset op #{i} has unknown op type: {}",
+            excerpt(other)
+        )),
     }
 }
 
@@ -489,12 +485,7 @@ fn resolve_path(op: &Map<String, Value>, i: usize) -> Result<Vec<PathSegment>, S
             ))
         }
     };
-    if segments.len() > MAX_PATH_SEGMENTS {
-        return Err(format!(
-            "changeset op #{i}: path has {} segments, exceeds maximum {MAX_PATH_SEGMENTS}",
-            segments.len()
-        ));
-    }
+    validate_path_length(segments.len()).map_err(|e| format!("changeset op #{i}: {e}"))?;
     Ok(segments)
 }
 
@@ -799,7 +790,7 @@ mod unit_tests {
 
     #[test]
     fn test_too_many_path_segments_rejected() {
-        let long = vec![Value::String("k".into()); MAX_PATH_SEGMENTS + 1];
+        let long = vec![Value::String("k".into()); crate::depth::MAX_PATH_SEGMENTS + 1];
         let mut doc = json!({});
         let err = apply_changeset(
             &mut doc,
@@ -808,7 +799,7 @@ mod unit_tests {
                 .unwrap(),
         )
         .unwrap_err();
-        assert!(err.contains("exceeds maximum"));
+        assert!(err.contains("more than 1000 segments"), "{err}");
     }
 }
 
