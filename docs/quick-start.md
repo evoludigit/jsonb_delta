@@ -16,8 +16,8 @@ sudo tar -xzf jsonb_delta-vX.Y.Z-pg18.tar.gz -C /
 
 #### Verifying a release
 
-From 0.5.0 on, this checks with the [GitHub CLI](https://cli.github.com) that a tarball was built by this
-repository's own workflow and has not been changed since:
+This checks with the [GitHub CLI](https://cli.github.com) that a tarball was built by this repository's own workflow and
+has not been changed since:
 
 ```bash
 gh attestation verify jsonb_delta-vX.Y.Z-pg18.tar.gz --repo evoludigit/jsonb_delta

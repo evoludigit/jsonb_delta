@@ -14,11 +14,11 @@ The certificate belongs to this repository's release workflow, not to a person o
 
 ```bash
 cosign verify-blob \
-  --signature jsonb_delta-0.4.1-sbom.json.sig \
-  --certificate jsonb_delta-0.4.1-sbom.json.pem \
+  --signature jsonb_delta-X.Y.Z-sbom.json.sig \
+  --certificate jsonb_delta-X.Y.Z-sbom.json.pem \
   --certificate-identity-regexp '^https://github.com/evoludigit/jsonb_delta/' \
   --certificate-oidc-issuer https://token.actions.githubusercontent.com \
-  jsonb_delta-0.4.1-sbom.json
+  jsonb_delta-X.Y.Z-sbom.json
 ```
 
 Scanners such as Grype, Trivy and Dependency-Track can read the list to look for known vulnerabilities.

@@ -53,8 +53,7 @@ A changeset converts the whole document once, whatever the number of changes, wh
 meet depends on the document: measure with your own if you usually have three to ten changes.
 
 For changes to elements of one array, `jsonb_array_update_where_batch` is another choice. With 5 changes in an array of
-500 elements it was 1.7 times faster than a changeset; with 50 changes the changeset was 3 times faster. Later versions
-look up batch updates by key instead of scanning them for each element, which this run does not show.
+500 elements it was 1.7 times faster than a changeset; with 50 changes the changeset was 3 times faster.
 
 ## Beyond the function
 
@@ -148,10 +147,9 @@ One run:
 
 The comparison ([`test/bench/reference.sql`](../test/bench/reference.sql)) loads
 both builds into the same server process and alternates their calls in random
-order. Whatever changes from night to night then affects both. Timings stored on
-earlier nights do not have that property: on unchanged code they moved by 3 to
-6%, many scenarios at once, and 4 of 10 nights raised a false alarm. The ratio to
-native SQL does not have it either, and in the `batch_*` scenarios the "native"
+order. Whatever changes from night to night then affects both. Timings from
+different nights do not have that property: on unchanged code they move by 3 to
+6%, many scenarios at once. The ratio to native SQL does not have it either, and in the `batch_*` scenarios the "native"
 arm is another jsonb_delta function.
 
 A scenario is a regression when all seven starts but one show it more than 4%

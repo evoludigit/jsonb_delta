@@ -22,5 +22,3 @@
 - [Development](development.md)
 - [Testing](../TESTING.md)
 - [Architecture](architecture.md)
-
-[implementation/](implementation/) and [archive/](archive/) hold old notes that no longer describe the current code.

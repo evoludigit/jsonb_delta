@@ -47,10 +47,8 @@ What remains: work and memory grow with the size of the document and of the chan
   [What is checked](README.md#what-is-checked).
 - What a function does not change is copied as it is, or converted without loss.
 - An argument that makes no sense raises an error, and PostgreSQL then undoes the statement.
-
-This has gone wrong before: up to 0.4.1, `jsonb_apply_changeset` altered large and high-precision numbers, and text in
-databases that do not use UTF-8 ([#52](https://github.com/evoludigit/jsonb_delta/issues/52)). Those comparisons and the
-[encoding requirement](../COMPATIBILITY.md#database-encoding) are the result.
+- Databases that do not use UTF-8 are [refused](../COMPATIBILITY.md#database-encoding), because text could not be converted
+  without loss.
 
 ### SQL injection and privileges
 

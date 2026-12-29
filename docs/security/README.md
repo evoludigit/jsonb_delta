@@ -14,7 +14,7 @@ wrong and what prevents it.
 | Hostile input does no harm | The path parser, changesets and decimal arithmetic are fuzzed | Every pull request, briefly ([fuzz.yml](../../.github/workflows/fuzz.yml)), and every night |
 | Dependencies are sound | `cargo deny` checks advisories, licenses and sources | Every pull request ([lint.yml](../../.github/workflows/lint.yml)); advisories also weekly ([weekly.yml](../../.github/workflows/weekly.yml)) |
 | Workflows are safe | `zizmor` checks them, and that third-party actions are pinned to a commit | Every pull request ([lint.yml](../../.github/workflows/lint.yml)) |
-| Releases are ours | From 0.5.0 on, tarballs carry a signed statement of origin: see [Verifying a release](../quick-start.md#verifying-a-release) | Every release ([release.yml](../../.github/workflows/release.yml)) |
+| Releases are ours | Tarballs carry a signed statement of origin: see [Verifying a release](../quick-start.md#verifying-a-release) | Every release ([release.yml](../../.github/workflows/release.yml)) |
 | What a release contains | It has a signed [software bill of materials](sbom.md) | Every release ([sbom-generation.yml](../../.github/workflows/sbom-generation.yml)) |
 
 There has been no external security audit. MIRI is not used: it cannot run the C code of PostgreSQL.

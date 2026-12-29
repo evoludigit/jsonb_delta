@@ -29,9 +29,9 @@ cargo install --locked --force cargo-pgrx --version 0.20.1
 cargo pgrx init --pg18 /usr/lib/postgresql/18/bin/pg_config
 ```
 
-### `version 'GLIBC_2.39' not found`
+### `version 'GLIBC_...' not found`
 
-The tarballs of 0.4.1 need a system as recent as Ubuntu 24.04 or Debian 13. Build from source, or use a later version.
+The system is older than the tarballs support: see [Platforms](COMPATIBILITY.md#platforms). Build from source instead.
 
 ### After an upgrade
 
