@@ -106,7 +106,7 @@ All commits are tested against PostgreSQL 15–19 via GitHub Actions.
 
 Workflows:
 - `.github/workflows/test.yml` - Multi-version PostgreSQL testing
-- `.github/workflows/lint.yml` - Code quality (rustfmt, clippy, security audit)
+- `.github/workflows/lint.yml` - Code quality (rustfmt, clippy, dependencies, documentation, scripts)
 - `.github/workflows/release.yml` - Automated releases on tags
 
 ## Quality Gates

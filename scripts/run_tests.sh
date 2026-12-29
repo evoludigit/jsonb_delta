@@ -15,7 +15,7 @@ export PATH="$PG_BIN:$PATH"
 PGHOST=localhost
 PGPORT=28817
 PGDATABASE=postgres
-export PGHOST PGPORT
+export PGHOST PGPORT PGDATABASE
 
 # Create test database
 echo "Creating test database..."

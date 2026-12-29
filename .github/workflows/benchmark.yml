@@ -1,10 +1,10 @@
 name: Benchmark smoke
 
 on:
-  push:
-    branches: [main]
-  pull_request:
-    branches: [main]
+  workflow_call:  # run by ci.yml
+
+permissions:
+  contents: read
 
 env:
   # cargo-pgrx must match the pgrx crate pinned in Cargo.toml.
@@ -33,10 +33,8 @@ jobs:
           ./test/bench/provision_profile_test.sh
           ./test/bench/notify_test.sh
 
-      - name: Install Rust toolchain
-        uses: dtolnay/rust-toolchain@stable
-        with:
-          components: rustfmt, clippy
+      - name: Install the Rust toolchain
+        run: rustup toolchain install
 
       - name: Cache Rust dependencies
         uses: actions/cache@v4
@@ -45,7 +43,7 @@ jobs:
             ~/.cargo/registry
             ~/.cargo/git
             target
-          key: ${{ runner.os }}-cargo-benchmark-${{ hashFiles('**/Cargo.lock') }}
+          key: ${{ runner.os }}-cargo-benchmark-${{ hashFiles('**/Cargo.lock', 'rust-toolchain.toml') }}
           restore-keys: |
             ${{ runner.os }}-cargo-
 

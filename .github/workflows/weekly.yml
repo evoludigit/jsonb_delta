@@ -1,0 +1,56 @@
+name: Weekly
+
+# Checks whose outcome changes without a commit. They are not part of CI: a new
+# advisory or a dead website must not block an unrelated pull request, and GitHub
+# disables a scheduled workflow, all of its triggers included, when a repository
+# is inactive.
+on:
+  schedule:
+    - cron: '0 2 * * 1'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: always
+  # cargo-pgrx must match the pgrx crate pinned in Cargo.toml.
+  PGRX_VERSION: "0.20.1"
+
+jobs:
+  advisories:
+    name: Security advisories
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: EmbarkStudios/cargo-deny-action@v2
+        with:
+          command: check advisories
+
+  external-links:
+    name: External links
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: lycheeverse/lychee-action@v2
+        with:
+          args: --config config/lychee.toml --scheme https --scheme http --max-retries 3 './**/*.md'
+          fail: true
+          lycheeVersion: v0.25.0
+
+  rust-nightly:
+    name: Build with Rust nightly
+    runs-on: ubuntu-latest
+    env:
+      RUSTUP_TOOLCHAIN: nightly
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install Rust nightly
+        run: rustup toolchain install nightly --profile minimal
+      - name: Set up pgrx
+        uses: ./.github/actions/setup-pgrx
+        with:
+          pg-version: 19
+          pgrx-version: ${{ env.PGRX_VERSION }}
+      - name: Build
+        run: cargo build --release

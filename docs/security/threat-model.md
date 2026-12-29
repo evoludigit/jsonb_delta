@@ -118,13 +118,13 @@ expensive.
 
 **Mitigations**:
 - ✅ Minimal dependencies (only 3 runtime crates)
-- ✅ cargo audit on every PR
+- ✅ cargo deny on every PR
 - ✅ Locked dependencies (Cargo.lock committed)
 - ✅ SBOM generation for transparency
 
 **Residual Risk**: **LOW**
 
-**Testing**: cargo audit on every push
+**Testing**: cargo deny on every PR and push
 
 ---
 

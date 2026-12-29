@@ -253,7 +253,7 @@ The following are **NOT** covered by this threat model:
 
 ## Incident Response
 
-See: [SECURITY.md](../../SECURITY.md) for vulnerability disclosure process.
+See: [SECURITY.md](../SECURITY.md) for vulnerability disclosure process.
 
 ---
 

@@ -26,6 +26,8 @@ This document provides comprehensive documentation for all functions in the `jso
   - [jsonb_extract_id](#jsonb_extract_id)
   - [jsonb_array_contains_id](#jsonb_array_contains_id)
   - [jsonb_delta_set_path](#jsonb_delta_set_path)
+- [Changesets](#changesets)
+  - [jsonb_apply_changeset](#jsonb_apply_changeset)
 
 ---
 
@@ -168,7 +170,7 @@ SELECT jsonb_array_update_where_batch(
 -- Result: {"items": [{"id": 1, "qty": 7}, {"id": 2, "qty": 10}, {"id": 3, "qty": 8}]}
 ```
 
-**See also**: [Performance benchmarks](./PERFORMANCE.md#batch-operations)
+**See also**: [Performance benchmarks](./PERFORMANCE.md#jsonb_array_update_where_batch)
 
 ---
 
@@ -208,7 +210,7 @@ SELECT * FROM jsonb_array_update_multi_row(
 -- Returns two rows with updated JSONB documents
 ```
 
-**See also**: [Performance benchmarks](./PERFORMANCE.md#multi-row-operations)
+**See also**: [Performance benchmarks](./PERFORMANCE.md#jsonb_array_update_multi_row)
 
 ---
 
@@ -519,6 +521,53 @@ SELECT jsonb_delta_set_path(
 
 ---
 
+## Changesets
+
+### jsonb_apply_changeset
+
+**Signature**: `jsonb_apply_changeset(doc jsonb, ops jsonb) → jsonb`
+
+**Description**: Apply an ordered array of operations to a document in one pass. Each operation sees the effect of the previous ones. Everything the operations do not touch is preserved exactly.
+
+**Properties**: `IMMUTABLE STRICT PARALLEL SAFE`
+
+**Operations**: each is an object with an `op` field.
+
+| `op` | Fields | Effect |
+|------|--------|--------|
+| `set` | `path`, `value` | Set the value at `path`, creating what is missing |
+| `remove` | `path` | Remove the key or index; nothing happens if it is absent |
+| `merge` | `value` (object), `path` optional | Shallow-merge into the object at `path` |
+| `deep_merge` | `value` (object), `path` optional | Merge recursively into the object at `path` |
+| `increment` | `path`, `by` (number) | Add `by` exactly; an absent or null target counts as 0 |
+| `array_update` | `path`, `match_key`, `match_value`, `value` (object) | Shallow-merge into the first matching element |
+| `array_update_all` | same | Shallow-merge into every matching element |
+| `array_replace` | `path`, `match_key`, `match_value`, `value` | Replace the first matching element |
+| `array_upsert` | `path`, `match_key`, `match_value`, `value` (object), `sort_key` and `sort_order` optional | Update the first match, or insert `value` |
+| `array_delete` | `path`, `match_key`, `match_value` | Remove the first matching element |
+| `array_insert` | `path`, `value`, `sort_key` and `sort_order` optional | Insert, in order if `sort_key` is given, else at the end |
+
+`path` is a string (`"author.stats"`, `"items[0].id"`) or an array of segments (`["items", 0, "id"]`).
+Without a path, `merge` and `deep_merge` apply to the whole document. Numbers match by value: `1` matches `1.0`.
+
+**Errors**: a malformed operation raises an error naming its position, counted from 0. A changeset may hold 10,000 operations; see also [Memory per Call](#memory-per-call).
+
+**Example**:
+
+```sql
+SELECT jsonb_apply_changeset(
+    '{"posts": [{"id": 1, "title": "Old"}, {"id": 2}], "stats": {"posts": 2}}'::jsonb,
+    '[
+        {"op": "array_update", "path": "posts", "match_key": "id", "match_value": 1, "value": {"title": "New"}},
+        {"op": "array_delete", "path": "posts", "match_key": "id", "match_value": 2},
+        {"op": "increment", "path": "stats.posts", "by": -1}
+    ]'::jsonb
+);
+-- Result: {"posts": [{"id": 1, "title": "New"}], "stats": {"posts": 1}}
+```
+
+---
+
 ## Performance Considerations
 
 All functions in this extension are marked as:
@@ -575,4 +624,3 @@ All array-matching functions (`jsonb_array_update_where`, `jsonb_array_delete_wh
 - [PERFORMANCE.md](./PERFORMANCE.md) - Detailed performance benchmarks
 - [ARCHITECTURE.md](./ARCHITECTURE.md) - Design decisions and implementation details
 - [README.md](../README.md) - Quick start guide and overview
-- [Rust API Documentation](https://docs.rs/jsonb_delta) - Generated from source code

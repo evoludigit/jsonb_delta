@@ -1,11 +1,10 @@
 name: Test
 
 on:
-  push:
-    branches: [main]
-  pull_request:
-    branches: [main]
-  workflow_call:  # run by release.yml before it publishes
+  workflow_call:  # run by ci.yml, and by release.yml before it publishes
+
+permissions:
+  contents: read
 
 env:
   CARGO_TERM_COLOR: always
@@ -28,10 +27,8 @@ jobs:
       - name: Checkout code
         uses: actions/checkout@v4
 
-      - name: Install Rust toolchain
-        uses: dtolnay/rust-toolchain@stable
-        with:
-          components: rustfmt, clippy
+      - name: Install the Rust toolchain
+        run: rustup toolchain install
 
       - name: Cache Rust dependencies
         uses: actions/cache@v4
@@ -40,7 +37,7 @@ jobs:
             ~/.cargo/registry
             ~/.cargo/git
             target
-          key: ${{ runner.os }}-cargo-${{ hashFiles('**/Cargo.lock') }}
+          key: ${{ runner.os }}-cargo-${{ hashFiles('**/Cargo.lock', 'rust-toolchain.toml') }}
           restore-keys: |
             ${{ runner.os }}-cargo-
 
@@ -72,6 +69,7 @@ jobs:
           cargo pgrx install --pg-config=/usr/lib/postgresql/${{ matrix.pg-version }}/bin/pg_config --release --sudo
 
       - name: Run SQL integration tests
+        shell: bash  # with pipefail
         run: |
           # Get the port for this PostgreSQL version
           PG_PORT=$(sudo pg_lsclusters -h | grep "^${{ matrix.pg-version }} main" | awk '{print $3}')
@@ -84,31 +82,17 @@ jobs:
           # Create extension
           sudo -u postgres psql -p "$PG_PORT" -d test_jsonb_delta -c "CREATE EXTENSION jsonb_delta;"
 
-          # Run all test files
-          for test_file in test/sql/*.sql; do
-            echo "Running $test_file..."
-            sudo -u postgres psql -p "$PG_PORT" -d test_jsonb_delta -v ON_ERROR_STOP=1 -f "$test_file" > "test_output_$(basename $test_file).txt" 2>&1
-
-            if [ $? -ne 0 ]; then
-              echo "❌ FAILED: $test_file"
-              cat "test_output_$(basename $test_file).txt"
-              exit 1
+          for test_file in test/sql/*.sql test/smoke_test_v0.1.0.sql; do
+            output="test_output_$(basename "$test_file").txt"
+            if sudo -u postgres psql -p "$PG_PORT" -d test_jsonb_delta -v ON_ERROR_STOP=1 -f "$test_file" 2>&1 |
+                tee "$output" >/dev/null; then
+              echo "PASSED: $test_file"
             else
-              echo "✅ PASSED: $test_file"
+              echo "FAILED: $test_file"
+              cat "$output"
+              exit 1
             fi
           done
-
-          # Run v0.1.0 smoke tests
-          echo "Running v0.1.0 smoke tests..."
-          sudo -u postgres psql -p "$PG_PORT" -d test_jsonb_delta -v ON_ERROR_STOP=1 -f test/smoke_test_v0.1.0.sql > test_output_smoke_v0.1.0.txt 2>&1
-
-          if [ $? -ne 0 ]; then
-            echo "❌ FAILED: v0.1.0 smoke tests"
-            cat test_output_smoke_v0.1.0.txt
-            exit 1
-          else
-            echo "✅ PASSED: v0.1.0 smoke tests"
-          fi
 
       - name: Test a LATIN1 database
         run: |
@@ -149,53 +133,6 @@ jobs:
           sudo -u postgres psql -p "$PG_PORT" -c "CREATE DATABASE test_jsonb_delta_upgrade;"
           sudo -u postgres psql -p "$PG_PORT" -d test_jsonb_delta_upgrade -v ON_ERROR_STOP=1 -f test/upgrade_path_test.sql
 
-      - name: Generate coverage report
-        if: matrix.pg-version == 19 && (github.event_name == 'push' || contains(github.event.pull_request.labels.*.name, 'coverage'))
-        run: |
-          cargo install cargo-tarpaulin
-          # Run tarpaulin with correct pgrx flags
-          cargo tarpaulin --no-default-features --features pg19 \
-            --out Xml --output-dir ./coverage || {
-            echo "⚠️  cargo-tarpaulin failed (common with pgrx extensions)"
-            echo "Creating empty coverage file for workflow to continue"
-            mkdir -p ./coverage
-            echo '<?xml version="1.0" ?><coverage><packages></packages></coverage>' > ./coverage/cobertura.xml
-          }
-
-      - name: Upload to Codecov
-        if: matrix.pg-version == 19 && (github.event_name == 'push' || contains(github.event.pull_request.labels.*.name, 'coverage'))
-        uses: codecov/codecov-action@v4
-        with:
-          file: ./coverage/cobertura.xml
-          fail_ci_if_error: false  # Don't block on coverage issues
-
-      - name: Check coverage threshold
-        if: matrix.pg-version == 19 && (github.event_name == 'push' || contains(github.event.pull_request.labels.*.name, 'coverage'))
-        continue-on-error: true  # Don't fail the build if coverage check fails
-        run: |
-          # Install jq for JSON parsing
-          sudo apt-get update && sudo apt-get install -y jq
-
-          # Generate JSON coverage report with correct flags
-          if cargo tarpaulin --no-default-features --features pg19 \
-               --out Json --output-dir ./coverage 2>/dev/null; then
-            # Extract coverage percentage
-            COVERAGE=$(jq -r '.coverage' ./coverage/coverage.json 2>/dev/null || echo "0")
-
-            echo "Current coverage: ${COVERAGE}%"
-
-            # Check if coverage meets 80% threshold
-            if (( $(echo "${COVERAGE} < 80.0" | bc -l) )); then
-              echo "⚠️  Code coverage ${COVERAGE}% is below 80% threshold"
-              echo "ℹ️  This is informational only - not failing the build"
-            else
-              echo "✅ Code coverage ${COVERAGE}% meets 80% threshold"
-            fi
-          else
-            echo "⚠️  Could not generate coverage report (tarpaulin limitation with pgrx)"
-            echo "ℹ️  Skipping coverage threshold check"
-          fi
-
       - name: Upload test results
         if: always()
         uses: actions/upload-artifact@v4
@@ -217,8 +154,8 @@ jobs:
       - name: Checkout code
         uses: actions/checkout@v4
 
-      - name: Install Rust toolchain
-        uses: dtolnay/rust-toolchain@stable
+      - name: Install the Rust toolchain
+        run: rustup toolchain install
 
       - name: Cache Rust dependencies
         uses: actions/cache@v4
@@ -227,7 +164,7 @@ jobs:
             ~/.cargo/registry
             ~/.cargo/git
             target
-          key: ${{ runner.os }}-cargo-rust-tests-pg${{ matrix.pg-version }}-${{ hashFiles('**/Cargo.lock') }}
+          key: ${{ runner.os }}-cargo-rust-tests-pg${{ matrix.pg-version }}-${{ hashFiles('**/Cargo.lock', 'rust-toolchain.toml') }}
 
       - name: Set up pgrx
         uses: ./.github/actions/setup-pgrx
@@ -247,10 +184,8 @@ jobs:
       - name: Checkout code
         uses: actions/checkout@v4
 
-      - name: Install Rust toolchain
-        uses: dtolnay/rust-toolchain@stable
-        with:
-          components: rustfmt, clippy
+      - name: Install the Rust toolchain
+        run: rustup toolchain install
 
       - name: Cache Rust dependencies
         uses: actions/cache@v4
@@ -259,7 +194,7 @@ jobs:
             ~/.cargo/registry
             ~/.cargo/git
             target
-          key: ${{ runner.os }}-cargo-${{ hashFiles('**/Cargo.lock') }}
+          key: ${{ runner.os }}-cargo-${{ hashFiles('**/Cargo.lock', 'rust-toolchain.toml') }}
           restore-keys: |
             ${{ runner.os }}-cargo-
 
@@ -278,12 +213,6 @@ jobs:
       - name: Initialize pgrx
         run: cargo pgrx init --pg17=/usr/lib/postgresql/17/bin/pg_config
 
-      - name: Test the property test runner
-        run: ./test/scripts/run_property_tests_test.sh
-
-      - name: Test the release version check
-        run: ./test/scripts/check_release_version_test.sh
-
       - name: Run property tests
         run: |
           ./scripts/run_property_tests.sh 10000
@@ -295,10 +224,8 @@ jobs:
       - name: Checkout code
         uses: actions/checkout@v4
 
-      - name: Install Rust toolchain
-        uses: dtolnay/rust-toolchain@stable
-        with:
-          components: rustfmt, clippy
+      - name: Install the Rust toolchain
+        run: rustup toolchain install
 
       - name: Cache Rust dependencies
         uses: actions/cache@v4
@@ -307,7 +234,7 @@ jobs:
             ~/.cargo/registry
             ~/.cargo/git
             target
-          key: ${{ runner.os }}-cargo-${{ hashFiles('**/Cargo.lock') }}
+          key: ${{ runner.os }}-cargo-${{ hashFiles('**/Cargo.lock', 'rust-toolchain.toml') }}
           restore-keys: |
             ${{ runner.os }}-cargo-
 
@@ -332,23 +259,6 @@ jobs:
 
           # Verify cluster is running
           sudo pg_lsclusters
-
-      - name: Debug PostgreSQL Setup
-        run: |
-          echo "=== PostgreSQL Cluster Status ==="
-          sudo pg_lsclusters || echo "No clusters found"
-
-          echo ""
-          echo "=== PostgreSQL Processes ==="
-          ps aux | grep postgres | grep -v grep || echo "No postgres processes"
-
-          echo ""
-          echo "=== Network Listeners on 5432 ==="
-          sudo lsof -i :5432 || echo "Port 5432 not in use"
-
-          echo ""
-          echo "=== PostgreSQL Logs (last 20 lines) ==="
-          sudo tail -20 /var/log/postgresql/postgresql-17-main.log 2>/dev/null || echo "No log file found"
 
       - name: Configure PostgreSQL
         run: |
@@ -389,3 +299,36 @@ jobs:
       - name: Run load tests
         run: |
           ./scripts/run_load_tests.sh
+
+  coverage:
+    name: Coverage
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install the Rust toolchain
+        run: rustup toolchain install
+
+      - name: Install cargo-llvm-cov
+        uses: taiki-e/install-action@v2
+        with:
+          tool: cargo-llvm-cov@0.9.1
+
+      - name: Set up pgrx
+        uses: ./.github/actions/setup-pgrx
+        with:
+          pg-version: 19
+          pgrx-version: ${{ env.PGRX_VERSION }}
+
+      # The instrumented library also reports from inside the server.
+      - name: Run the tests with coverage
+        run: |
+          cargo llvm-cov show-env --sh > coverage.env
+          # shellcheck source=/dev/null
+          . ./coverage.env
+          cargo pgrx test pg19
+          cargo llvm-cov report --lcov --output-path lcov.info
+
+      - name: Report, and require the floor
+        run: ./scripts/coverage_report.py lcov.info --fail-under 92 | tee -a "$GITHUB_STEP_SUMMARY"
+        shell: bash  # with pipefail

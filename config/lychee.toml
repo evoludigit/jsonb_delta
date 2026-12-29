@@ -1,0 +1,16 @@
+# Link checking (https://lychee.cli.rs). CI checks links between files; the weekly
+# workflow checks websites.
+include_fragments = "anchor-only"
+no_progress = true
+
+exclude_path = [
+    "(^|/)\\.archive",
+    "(^|/)docs/archive/",
+    "(^|/)target/",
+]
+
+exclude = [
+    "^http://localhost",
+    # Placeholders in instructions.
+    "^https://github\\.com/(yourusername|your-org)/",
+]

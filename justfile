@@ -64,6 +64,9 @@ check:
     @cargo fmt --check
     @echo "→ Running clippy..."
     @cargo clippy --all-targets -- -D warnings
+    @echo "→ Checking dependencies and API documentation..."
+    @cargo deny check
+    @./scripts/check_api_docs.sh
     @echo "✅ All checks passed"
 
 # Auto-fix formatting and clippy issues

@@ -710,4 +710,4 @@ ratios above replace them.
 
 - **v0.1.0** - Complete JSONB CRUD operations for CQRS architectures (2025-12)
 
-See [CHANGELOG.md](../changelog.md) for detailed version history.
+See [CHANGELOG.md](../CHANGELOG.md) for detailed version history.

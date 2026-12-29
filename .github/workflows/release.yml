@@ -58,7 +58,8 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
-      - uses: dtolnay/rust-toolchain@stable
+      - name: Install the Rust toolchain
+        run: rustup toolchain install
 
       - name: Install PostgreSQL ${{ matrix.pg-version }}
         run: |

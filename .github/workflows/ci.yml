@@ -1,0 +1,44 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  test:
+    name: Test
+    uses: ./.github/workflows/test.yml
+
+  lint:
+    name: Lint
+    uses: ./.github/workflows/lint.yml
+
+  benchmark:
+    name: Benchmark
+    uses: ./.github/workflows/benchmark.yml
+
+  # The one check that `main` requires. It must run even when a job above fails:
+  # GitHub accepts a skipped required check.
+  ci-ok:
+    name: ci-ok
+    if: always()
+    needs: [test, lint, benchmark]
+    runs-on: ubuntu-latest
+    steps:
+      - name: Require every job to have succeeded
+        env:
+          RESULTS: ${{ join(needs.*.result, ' ') }}
+        run: |
+          echo "Results: $RESULTS"
+          for result in $RESULTS; do
+            [ "$result" = success ] || exit 1
+          done

@@ -5,7 +5,7 @@ Get started with jsonb_delta in 5 minutes.
 ## Prerequisites
 
 - PostgreSQL 15–19 (see [COMPATIBILITY.md](COMPATIBILITY.md))
-- Rust 1.70+ (for building from source)
+- Rust 1.99.1+ (for building from source)
 
 ## Installation
 
