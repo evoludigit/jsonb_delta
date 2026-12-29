@@ -12,11 +12,18 @@ You need:
   `apt install bison flex libreadline-dev zlib1g-dev libssl-dev libicu-dev pkg-config`
 
 ```bash
-cargo install just
+cargo install --locked just cargo-deny
 just init    # installs cargo-pgrx 0.20.1, then compiles every supported PostgreSQL: this takes a while
 ```
 
 ## Work
+
+The SQL tests and benchmarks need a running server:
+
+```bash
+cargo pgrx start pg19
+export PGHOST=localhost PGPORT=28819    # 288 and the major version
+```
 
 ```bash
 just check                # formatting, Clippy, dependencies, API documentation

@@ -11,7 +11,7 @@ for Linux on x86-64 and tested on Debian 12 and 13. It holds the paths of the Po
 Ubuntu, starting at the root directory:
 
 ```bash
-sudo tar -xzf jsonb_delta-vX.Y.Z-pg18.tar.gz -C /
+sudo tar --no-same-owner -xzf jsonb_delta-vX.Y.Z-pg18.tar.gz -C /
 ```
 
 #### Verifying a release

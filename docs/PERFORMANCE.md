@@ -2,7 +2,8 @@
 
 The figures on this page are medians from one published run,
 [`benchmarks/2026-07-21-issue15-ccx13.md`](../benchmarks/2026-07-21-issue15-ccx13.md): a rented Hetzner CCX13 (2
-dedicated vCPUs), PostgreSQL 17.10, the code of 0.3.0. The raw timings are in
+dedicated vCPUs), PostgreSQL 17.10, commit `5c2377d` (0.3.0 in
+development). The raw timings are in
 [`results-2026-07-21-ccx13.csv`](../benchmarks/results-2026-07-21-ccx13.csv). Expect other absolute times on other
 machines. A speedup above 1× means that `jsonb_delta` is faster.
 
@@ -13,6 +14,7 @@ machines. A speedup above 1× means that `jsonb_delta` is faster.
 | Change or delete one array element, found by key | `jsonb_array_update_where`, `jsonb_array_delete_where` | 1.6× to 3.9× over aggregating the array again |
 | Make many changes to one document | `jsonb_apply_changeset` | Up to 21× over one call for each change |
 | Make one or two changes to one document | One call for each change | A changeset is 2 to 3 times *slower* here |
+| Change many elements of one array | `jsonb_array_update_where_batch` | None for 10 changes in 100 elements |
 | Merge top-level keys | Native `\|\|` | None: `jsonb_merge_shallow` is as fast |
 | Set a value at a path you know | Native `jsonb_set` | Not measured |
 
@@ -22,7 +24,7 @@ have not been compared with native SQL.
 ## One array element
 
 Native SQL takes the array apart with `jsonb_array_elements` and aggregates it again with `jsonb_agg`. These figures are
-for integer keys; text keys give similar ones.
+for integer keys. Text keys give similar ones, except with 1,000 elements: 3.9× for updates and 3.0× for deletes.
 
 | Array | Update, native | Update, `jsonb_delta` | Speedup | Delete, native | Delete, `jsonb_delta` | Speedup |
 |---|---|---|---|---|---|---|
@@ -153,9 +155,8 @@ different nights do not have that property: on unchanged code they move by 3 to
 arm is another jsonb_delta function.
 
 A scenario is a regression when all seven starts but one show it more than 4%
-slower than the reference. The rule was chosen by resampling measurements of a
-build against its own copy: no false alarm in 1,500 simulated nights, and 98% of
-10% slowdowns caught on the first night. A scenario whose functions the reference
+slower than the reference. The rule is strict enough that a build raises no alarm
+against its own copy. A scenario whose functions the reference
 lacks is `new`; one whose arms disagree is `unverified` and fails the run.
 
 The alarm repeats every night until the code is faster again or the slowdown is

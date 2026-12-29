@@ -13,8 +13,8 @@ created with `ENCODING 'UTF8'`.
 
 ## pg_tviews
 
-[pg_tviews](https://github.com/fraiseql/pg_tviews) calls one function, `jsonb_smart_patch_scalar(jsonb, jsonb)`. Without
-`jsonb_delta` it recomputes whole rows instead, so the extension is optional. The two can be built with different versions
+[pg_tviews](https://github.com/fraiseql/pg_tviews) calls `jsonb_smart_patch_scalar(jsonb, jsonb)` and
+`jsonb_smart_patch_nested(jsonb, jsonb, text[])`. Without `jsonb_delta` it recomputes whole rows instead, so the extension is optional. The two can be built with different versions
 of pgrx.
 
 A test fixes the signatures of all functions (`src/contract.rs`), so that other extensions can depend on them.

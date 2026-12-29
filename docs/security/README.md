@@ -10,7 +10,7 @@ wrong and what prevents it.
 | Results are right | On random documents, every function is compared with a second implementation without `unsafe` (for `jsonb_apply_changeset`, only its conversions are implemented twice), and many also with native SQL | Every pull request ([test.yml](../../.github/workflows/test.yml)), and more documents every night ([nightly.yml](../../.github/workflows/nightly.yml)) |
 | Memory is used correctly | The tests run on PostgreSQL 15–19 servers built with assertions | Every pull request ([test.yml](../../.github/workflows/test.yml)) |
 | | They also run in a server under Valgrind | Every night ([nightly.yml](../../.github/workflows/nightly.yml)) |
-| `unsafe` code stays where it is | The compiler refuses it outside three files in `src/binary/` | Every build |
+| `unsafe` code stays where it is | In code that ships, the compiler refuses it outside three files in `src/binary/` | Every build |
 | Hostile input does no harm | The path parser, changesets and decimal arithmetic are fuzzed | Every pull request, briefly ([fuzz.yml](../../.github/workflows/fuzz.yml)), and every night |
 | Dependencies are sound | `cargo deny` checks advisories, licenses and sources | Every pull request ([lint.yml](../../.github/workflows/lint.yml)); advisories also weekly ([weekly.yml](../../.github/workflows/weekly.yml)) |
 | Workflows are safe | `zizmor` checks them, and that third-party actions are pinned to a commit | Every pull request ([lint.yml](../../.github/workflows/lint.yml)) |

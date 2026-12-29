@@ -95,7 +95,8 @@ jobs:
           VERSION: ${{ needs.version.outputs.version }}
         run: |
           cd target/release/jsonb_delta-pg${{ matrix.pg-version }}
-          tar czf "../jsonb_delta-v$VERSION-pg${{ matrix.pg-version }}.tar.gz" .
+          # Extracted as root at /, the archive sets the owner of /usr to its own.
+          tar --owner=0 --group=0 --numeric-owner -czf "../jsonb_delta-v$VERSION-pg${{ matrix.pg-version }}.tar.gz" .
 
       - name: Upload release artifact
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02  # v4.6.2

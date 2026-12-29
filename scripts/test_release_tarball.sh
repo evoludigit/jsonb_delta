@@ -14,7 +14,10 @@ apt-get install -y -qq postgresql-common ca-certificates >/dev/null
 /usr/share/postgresql-common/pgdg/apt.postgresql.org.sh -y >/dev/null
 apt-get install -y -qq "postgresql-$major" >/dev/null
 
+owners() { stat -c '%u:%g %a %n' / /usr /usr/lib /usr/lib/postgresql /usr/share; }
+before="$(owners)"
 tar -xzf "$tarball" -C /
+diff <(echo "$before") <(owners) || { echo "ERROR: the tarball changes system directories" >&2; exit 1; }
 pg_ctlcluster "$major" main start 2>/dev/null || pg_ctlcluster "$major" main status
 
 sql() { runuser -u postgres -- psql -v ON_ERROR_STOP=1 -qAtc "$1"; }

@@ -1,14 +1,14 @@
 # Testing
 
+Set up the tools and start a server as in the [development guide](docs/development.md). Then:
+
 ```bash
-cargo install just
-just init        # once: cargo-pgrx and the supported PostgreSQL versions
 just test        # Rust tests, SQL tests with the examples of the documentation, upgrade
 just check       # formatting, Clippy, dependencies, API documentation
 ```
 
 `just test-rust`, `just test-sql` and `just test-upgrade` run one part. `test-sql` and `test-upgrade` use the server that
-`psql` connects to; it must be the one that `cargo pgrx init` made for the version named at the top of the `justfile`.
+`psql` connects to. It must be the pgrx server of the version named at the top of the `justfile`.
 
 ## Rust tests
 

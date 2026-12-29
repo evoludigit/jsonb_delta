@@ -105,7 +105,7 @@ SELECT jsonb_apply_changeset(
 -- Result: {"blog": {"posts": [{"id": 1, "title": "New"}]}}
 ```
 
-If the array may not exist yet, `array_upsert` and `array_insert` create it.
+It leaves the document as it is if there is no such array. If the array may not exist yet, `array_upsert` and `array_insert` create it.
 
 ### An element is inserted at the wrong place
 

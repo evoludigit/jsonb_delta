@@ -52,13 +52,16 @@ The rest of `src/` is plain Rust without PostgreSQL, which is what the fuzz targ
 
 PostgreSQL's C functions trust their callers. `value.rs`, `builder.rs` and `datum.rs` wrap them so that safe code cannot
 misuse them: values borrow the document they point into, and the builder checks that the pieces it is given make a
-document. Only these three files contain `unsafe`; the compiler forbids it in the others.
+document. In code that ships, only these three
+files contain `unsafe`; the compiler refuses it in the others.
 
 ## Errors
 
-A function raises an error for an argument that cannot be right, such as a target that is not an object, or an update
-whose array does not exist. Returning the document unchanged would leave it out of date without anyone noticing. An
-element that does not match is not an error, because an `UPDATE` may well cover rows that do not contain it.
+A function raises an error for an argument that cannot be right, such as a target that is not an object. So do the
+functions that update one array if it does not exist: returning the document unchanged would leave it out of date without
+anyone noticing. An element that does not match is not an error, because an `UPDATE` may well cover rows that do not
+contain it. Deleting from an array that does not exist is not an error either, since the element is gone, nor are the
+array updates of a changeset.
 
 The rules for each function are in the [API reference](api-reference.md#common-rules), and
 `src/argument_rules.rs` tests them.

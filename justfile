@@ -25,7 +25,7 @@ test-sql:
     #!/usr/bin/env bash
     set -euo pipefail
     echo "→ Installing extension..."
-    cargo pgrx install --release --pg-config ~/.pgrx/{{PG_VERSION}}.*/pgrx-install/bin/pg_config
+    cargo pgrx install --release --pg-config "${PGRX_HOME:-$HOME/.pgrx}"/{{PG_VERSION}}.*/pgrx-install/bin/pg_config
     echo "→ Setting up test database..."
     dropdb test_jsonb_delta 2>/dev/null || true
     createdb test_jsonb_delta
@@ -51,8 +51,8 @@ test-upgrade:
     #!/usr/bin/env bash
     set -euo pipefail
     echo "→ Installing extension..."
-    cargo pgrx install --release --pg-config ~/.pgrx/{{PG_VERSION}}.*/pgrx-install/bin/pg_config
-    SHAREDIR=$(~/.pgrx/{{PG_VERSION}}.*/pgrx-install/bin/pg_config --sharedir)
+    cargo pgrx install --release --pg-config "${PGRX_HOME:-$HOME/.pgrx}"/{{PG_VERSION}}.*/pgrx-install/bin/pg_config
+    SHAREDIR=$("${PGRX_HOME:-$HOME/.pgrx}"/{{PG_VERSION}}.*/pgrx-install/bin/pg_config --sharedir)
     echo "→ Copying versioned scripts to $SHAREDIR/extension..."
     cp sql/jsonb_delta--*.sql "$SHAREDIR/extension/"
     dropdb test_jsonb_delta_upgrade 2>/dev/null || true

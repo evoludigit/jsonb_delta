@@ -20,14 +20,14 @@ result, use it in an `UPDATE`.
 | Read the id of a document | [jsonb_extract_id](#jsonb_extract_id) |
 
 [jsonb_smart_patch_scalar](#jsonb_smart_patch_scalar), [jsonb_smart_patch_nested](#jsonb_smart_patch_nested) and
-[jsonb_smart_patch_array](#jsonb_smart_patch_array) do the same as three of these, with the arguments in another order.
+[jsonb_smart_patch_array](#jsonb_smart_patch_array) are other names for three of these.
 
 ## Common rules
 
 These hold for every function unless its section says otherwise.
 
 - **Volatility**: all functions are `IMMUTABLE` and `PARALLEL SAFE`.
-- **NULL**: the result is NULL if an argument is NULL. The exceptions are `sort_key` and `sort_order` of
+- **NULL**: the result is NULL (no rows, for `jsonb_array_update_multi_row`) if an argument is NULL. The exceptions are `sort_key` and `sort_order` of
   `jsonb_array_insert_where`. A NULL *element* in a `path` array raises an error.
 - **Arrays**: `array_path` is the name of a top-level key, not a path. For an array deeper in the document, use
   [jsonb_apply_changeset](#jsonb_apply_changeset).
@@ -42,7 +42,7 @@ SELECT jsonb_merge_shallow('"not an object"'::jsonb, '{}'::jsonb);
 -- ERROR: target argument must be a JSONB object, got: string
 ```
 
-What happens if the array or path is not there:
+What happens if the array or path is not there ([jsonb_apply_changeset](#jsonb_apply_changeset) has its own rules):
 
 | Function | Missing | Another type is there |
 |---|---|---|
@@ -110,7 +110,8 @@ jsonb_array_update_multi_row(targets jsonb[], array_path text, match_key text, m
     → TABLE (result jsonb)
 ```
 
-Makes the change of `jsonb_array_update_where` in each document, and returns one row for each, in the same order.
+Makes the change of `jsonb_array_update_where` in each document, and returns one row for each, in the same order. A document
+that is NULL gets no row.
 
 ```sql
 SELECT result FROM jsonb_array_update_multi_row(
@@ -139,7 +140,8 @@ jsonb_delta_array_update_where_path(
 ```
 
 Sets the value at `update_path` inside the first matching element. The path is written as described in
-[Paths](#paths), and what is missing along it is created.
+[Paths](#paths), and what is missing along it is created. It must end in a key: if it ends in an index, the value is not
+set.
 
 ```sql
 SELECT jsonb_delta_array_update_where_path(
@@ -161,7 +163,8 @@ jsonb_array_insert_where(target jsonb, array_path text, new_element jsonb, sort_
 ```
 
 Inserts `new_element` where it belongs in an array that is already sorted by `sort_key`, or at the end if `sort_key`
-is NULL. `sort_order` is `'ASC'`, the default if it is NULL, or `'DESC'`.
+is NULL or `new_element` does not have it. `sort_order` is `'ASC'`, the default if it is NULL, or `'DESC'`; any other text
+means `'DESC'` too.
 
 ```sql
 SELECT jsonb_array_insert_where(
@@ -332,7 +335,7 @@ SELECT jsonb_extract_id('{"id": {"nested": true}}');
 
 ## Smart patch functions
 
-These do the same as the functions they are compared with, with `source` as the second argument.
+Other names for functions above. `source` is always the second argument.
 
 ### jsonb_smart_patch_scalar
 
@@ -410,6 +413,17 @@ exactly as it was.
 `path` is a string, as described in [Paths](#paths), or an array of keys and indexes: `["items", 0, "id"]`. Unlike
 `array_path` elsewhere, it can lead to an array at any depth. Without a path, `merge` and `deep_merge` apply to the
 whole document.
+
+If what `path` leads to is missing or has another type:
+
+| `op` | Missing | Another type is there |
+|---|---|---|
+| `array_update`, `array_update_all`, `array_replace`, `array_delete`, `remove` | Unchanged | Unchanged |
+| `array_upsert`, `array_insert` | Array is created | Error; `null` becomes an array |
+| `increment` | Counts as 0 | Error; `null` counts as 0 |
+| `set`, `merge`, `deep_merge` | Created | It is replaced |
+
+An operation that creates what is missing also replaces a value that is in its way.
 
 ```sql
 SELECT jsonb_apply_changeset(

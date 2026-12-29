@@ -27,6 +27,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   returning the document unchanged.
 - `statement_timeout` and `pg_cancel_backend` now stop every function that walks
   a document. Before, a call ran to its end whatever the timeout.
+- Release tarballs no longer change the owner of system directories. Extracting
+  one of an earlier release at `/` as root gave `/`, `/usr` and others to user
+  1001 of the build machine. To check: `stat -c '%u:%g %n' / /usr /usr/lib`. To
+  repair: `chown root:root` on each directory of the archive, and on its files.
 - Release tarballs load on systems as old as Debian 12. Those of 0.4.1 need glibc
   2.39.
 
