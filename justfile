@@ -164,6 +164,6 @@ dev: fix build
 # Initialize pgrx for first-time setup
 init:
     @echo "→ Initializing pgrx..."
-    @cargo install cargo-pgrx --locked --version 0.20.1
+    @cargo install cargo-pgrx --locked --version "$(scripts/pgrx_version.sh)"
     @cargo pgrx init
     @echo "✅ pgrx initialized"

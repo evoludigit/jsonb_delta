@@ -6,10 +6,6 @@ on:
 permissions:
   contents: read
 
-env:
-  # cargo-pgrx must match the pgrx crate pinned in Cargo.toml.
-  PGRX_VERSION: "0.20.1"
-
 # Exit-status gate over the whole benchmark suite: every test/benchmark_*.sql must
 # run clean, twice, against freshly loaded fixtures. It never reads timings --
 # shared CI runners cannot produce publishable numbers (see docs/PERFORMANCE.md).
@@ -19,8 +15,9 @@ jobs:
     runs-on: ubuntu-latest
 
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4.4.0
         with:
+          persist-credentials: false
           # test/bench/daily_test.sh measures a few earlier commits by name.
           fetch-depth: 0
 
@@ -37,7 +34,7 @@ jobs:
         run: rustup toolchain install
 
       - name: Cache Rust dependencies
-        uses: actions/cache@v4
+        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830  # v4.3.0
         with:
           path: |
             ~/.cargo/registry
@@ -73,7 +70,7 @@ jobs:
           sudo -u postgres psql -c "SELECT version();" || echo "PostgreSQL not ready yet"
 
       - name: Install cargo-pgrx
-        run: cargo install --locked cargo-pgrx --version "$PGRX_VERSION"
+        run: cargo install --locked cargo-pgrx --version "$(scripts/pgrx_version.sh)"
 
       - name: Initialize pgrx
         run: cargo pgrx init --pg19=/usr/lib/postgresql/19/bin/pg_config
@@ -104,7 +101,7 @@ jobs:
 
       - name: Upload smoke logs
         if: failure()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02  # v4.6.2
         with:
           name: benchmark-smoke-logs
           path: ${{ runner.temp }}/jsonb_delta_smoke/

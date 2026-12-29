@@ -20,10 +20,13 @@ What is in place:
 - **Fuzzing**: the path parser, the changeset engine and the decimal arithmetic are fuzzed every night, and
   every function is compared with its reference on new random documents.
 - **Dependencies**: `cargo deny` checks advisories, licenses and sources on every pull request, and advisories weekly.
-- **Releases**: each release carries an SBOM signed with Cosign.
+- **Releases**: each release carries an SBOM signed with Cosign. From 0.5.0 on, the tarballs carry signed
+  provenance: see [Verifying a release](../quick-start.md#verifying-a-release).
+- **Memory checks**: the SQL tests run in a server under Valgrind every night.
+- **Workflows**: every third-party action is pinned to a commit, and `zizmor` checks that in CI.
 - **Bug Bounty**: Informal program ($50-$500 rewards)
 
-What is not in place: MIRI and memory sanitizers do not run in CI, and releases carry no SLSA provenance.
+What is not in place: MIRI does not run in CI. It cannot run the C code of PostgreSQL.
 
 ## For Security Researchers
 

@@ -13,8 +13,6 @@ permissions:
 
 env:
   CARGO_TERM_COLOR: always
-  # cargo-pgrx must match the pgrx crate pinned in Cargo.toml.
-  PGRX_VERSION: "0.20.1"
 
 jobs:
   fuzz:
@@ -32,13 +30,14 @@ jobs:
       JSONB_DELTA_CASES: 10000
       RUNS: 10
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4.4.0
+        with:
+          persist-credentials: false
 
       - name: Set up pgrx
         uses: ./.github/actions/setup-pgrx
         with:
           pg-version: 19
-          pgrx-version: ${{ env.PGRX_VERSION }}
 
       # The log is public and the code is in use, so it only says how to see the
       # failure. The seed decides every document.
@@ -65,13 +64,14 @@ jobs:
       CARGO_PROFILE_DEV_STRIP: debuginfo
       CARGO_PROFILE_TEST_STRIP: debuginfo
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4.4.0
+        with:
+          persist-credentials: false
 
       - name: Set up pgrx
         uses: ./.github/actions/setup-pgrx
         with:
           pg-version: 19
-          pgrx-version: ${{ env.PGRX_VERSION }}
           valgrind: true
 
       # Tests pass despite what Valgrind finds, so its own logs decide. As above,

@@ -27,9 +27,26 @@ cd jsonb_delta
 cargo pgrx install --release
 ```
 
-### Option 2: From Release (coming soon)
+### Option 2: From a Release
 
-Binary releases will be available on GitHub releases page.
+[Releases](https://github.com/evoludigit/jsonb_delta/releases) have a tarball for each PostgreSQL version, built
+for Linux on x86-64 and tested on Debian 12 and 13. It holds the paths of the PostgreSQL packages for Debian and
+Ubuntu, starting at the root directory:
+
+```bash
+sudo tar -xzf jsonb_delta-vX.Y.Z-pg18.tar.gz -C /
+```
+
+#### Verifying a release
+
+From 0.5.0 on, this checks with the [GitHub CLI](https://cli.github.com) that a tarball was built by this
+repository's own workflow and has not been changed since:
+
+```bash
+gh attestation verify jsonb_delta-vX.Y.Z-pg18.tar.gz --repo evoludigit/jsonb_delta
+```
+
+`SHA256SUMS` detects a damaged download, with `sha256sum --check --ignore-missing SHA256SUMS`.
 
 ## Enable Extension
 

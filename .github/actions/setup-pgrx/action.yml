@@ -8,9 +8,6 @@ inputs:
   pg-version:
     description: PostgreSQL major version
     required: true
-  pgrx-version:
-    description: cargo-pgrx version; must match the pgrx crate pinned in Cargo.toml
-    required: true
   valgrind:
     description: Whether to install Valgrind and build PostgreSQL for it
     default: "false"
@@ -20,22 +17,29 @@ runs:
   steps:
     - name: Install build dependencies
       shell: bash
+      env:
+        EXTRA: ${{ inputs.valgrind == 'true' && 'valgrind' || '' }}
       run: |
         sudo apt-get update
+        # shellcheck disable=SC2086  # nothing, or one package
         sudo apt-get install -y build-essential bison flex pkg-config \
           libreadline-dev zlib1g-dev libicu-dev libssl-dev \
-          clang llvm libclang-dev ${{ inputs.valgrind == 'true' && 'valgrind' || '' }}
+          clang llvm libclang-dev $EXTRA
 
     # The binaries depend on the runner image's libraries. The month makes a new
     # PostgreSQL minor release reach CI without anyone clearing the cache.
     - name: Compute the cache key
       id: key
       shell: bash
-      run: echo "value=pgrx-${{ inputs.pgrx-version }}-pg${{ inputs.pg-version }}${{ inputs.valgrind == 'true' && '-valgrind' || '' }}-${ImageOS}-$(date +%Y-%m)" >> "$GITHUB_OUTPUT"
+      env:
+        POSTGRES: ${{ inputs.pg-version }}${{ inputs.valgrind == 'true' && '-valgrind' || '' }}
+      run: |
+        pgrx="$(scripts/pgrx_version.sh)"
+        echo "value=pgrx-$pgrx-pg$POSTGRES-$ImageOS-$(date +%Y-%m)" >> "$GITHUB_OUTPUT"
 
     - name: Cache cargo-pgrx and PostgreSQL
       id: cache
-      uses: actions/cache@v4
+      uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830  # v4.3.0
       with:
         path: |
           ~/.cargo/bin/cargo-pgrx
@@ -46,7 +50,11 @@ runs:
     - name: Install cargo-pgrx and build PostgreSQL
       if: steps.cache.outputs.cache-hit != 'true'
       shell: bash
+      env:
+        PG_VERSION: ${{ inputs.pg-version }}
+        VALGRIND: ${{ inputs.valgrind }}
       run: |
-        cargo install --locked cargo-pgrx --version "${{ inputs.pgrx-version }}"
-        cargo pgrx init "--pg${{ inputs.pg-version }}" download \
-          ${{ inputs.valgrind == 'true' && '--valgrind' || '' }}
+        cargo install --locked cargo-pgrx --version "$(scripts/pgrx_version.sh)"
+        options=("--pg$PG_VERSION" download)
+        if [ "$VALGRIND" = true ]; then options+=(--valgrind); fi
+        cargo pgrx init "${options[@]}"
