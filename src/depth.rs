@@ -57,24 +57,32 @@ pub fn validate_array_index(idx: usize, max: usize) -> Result<(), String> {
 /// Null elements one call may add to reach array indexes beyond the end.
 pub const MAX_PADDING: usize = MAX_JSONB_ARRAY_SIZE;
 
-/// The largest jsonb container `PostgreSQL` can store (`JENTRY_OFFLENMASK`).
-const MAX_JSONB_BYTES: usize = 0x0FFF_FFFF;
+/// Bytes one call may use beyond what its arguments take: twice the largest document.
+const MAX_EXTRA_MEMORY: usize = 512 * 1024 * 1024;
+
+/// What a container that is not empty takes. A map allocates room for 11 members at
+/// once.
+const CONTAINER_SIZE: usize = 640;
+
+/// What each further member adds to an object, with its key's allocation.
+pub const MEMBER_SIZE: usize = 128;
 
 /// What one call may still allocate beyond what its arguments already hold.
 ///
-/// A short path such as `a[99999]` creates many elements, and one value can be
-/// copied into every element of an array, so neither is bounded by the size of
-/// the input.
+/// A short path such as `a[99999]` creates many elements, one value can be copied
+/// into every element of an array, and a number of few digits can be long when
+/// written out. None of these is bounded by the size of the input, and Rust ends the
+/// process, and with it the whole server, when an allocation fails.
 pub struct Allowance {
     padding: usize,
-    copied_bytes: usize,
+    memory: usize,
 }
 
 impl Allowance {
     pub const fn new() -> Self {
         Self {
             padding: MAX_PADDING,
-            copied_bytes: MAX_JSONB_BYTES,
+            memory: MAX_EXTRA_MEMORY,
         }
     }
 
@@ -89,29 +97,53 @@ impl Allowance {
         Ok(())
     }
 
-    /// Account for a copy of `bytes` bytes. `None` once the copies made could not
-    /// be stored in one document.
-    pub fn copy(&mut self, bytes: usize) -> Option<()> {
-        self.copied_bytes = self.copied_bytes.checked_sub(bytes)?;
-        Some(())
+    /// Account for `bytes` about to be allocated.
+    ///
+    /// # Errors
+    /// Returns an error string once the call has allocated too much.
+    pub fn reserve(&mut self, bytes: usize) -> Result<(), String> {
+        self.memory = self.memory.checked_sub(bytes).ok_or_else(|| {
+            format!(
+                "the call would need more than {} MB beyond the size of its arguments",
+                MAX_EXTRA_MEMORY >> 20
+            )
+        })?;
+        Ok(())
+    }
+
+    /// Account for a container about to be created.
+    ///
+    /// # Errors
+    /// As [`Self::reserve`].
+    pub fn reserve_container(&mut self) -> Result<(), String> {
+        self.reserve(CONTAINER_SIZE)
+    }
+
+    /// Account for `bytes` that were freed.
+    pub fn release(&mut self, bytes: usize) {
+        self.memory = self.memory.saturating_add(bytes).min(MAX_EXTRA_MEMORY);
     }
 }
 
-/// A lower bound for the bytes `val` takes in a stored document.
-pub fn min_stored_size(val: &Value) -> usize {
-    const ENTRY: usize = 4;
-    ENTRY
-        + match val {
-            Value::Null | Value::Bool(_) => 0,
-            // `numeric` packs four digits into two bytes.
-            Value::Number(n) => n.as_str().len() / 2,
-            Value::String(s) => s.len(),
-            Value::Array(items) => items.iter().map(min_stored_size).sum(),
-            Value::Object(map) => map
-                .iter()
-                .map(|(key, v)| ENTRY + key.len() + min_stored_size(v))
-                .sum(),
+/// About how much memory `val` takes, itself not included.
+pub fn heap_size(val: &Value) -> usize {
+    match val {
+        Value::Null | Value::Bool(_) => 0,
+        Value::Number(n) => n.as_str().len(),
+        Value::String(s) => s.len(),
+        Value::Array(items) => items
+            .iter()
+            .map(|item| size_of::<Value>() + heap_size(item))
+            .sum(),
+        Value::Object(map) if map.is_empty() => 0,
+        Value::Object(map) => {
+            CONTAINER_SIZE
+                + map
+                    .iter()
+                    .map(|(key, item)| MEMBER_SIZE + key.len() + heap_size(item))
+                    .sum::<usize>()
         }
+    }
 }
 
 /// Validate that a JSONB value does not exceed maximum nesting depth

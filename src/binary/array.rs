@@ -6,9 +6,9 @@
 use pgrx::prelude::*;
 
 use super::builder::Builder;
-use super::datum::RawJsonb;
+use super::datum::{RawJsonb, Scratch};
 use super::value::{Array, Kind, Object, Value};
-use crate::depth::excerpt;
+use crate::depth::{excerpt, Allowance};
 use crate::value::{is_ascending, validate_match_key};
 
 /// Rebuild `doc`, with `edit` pushing the elements of the array at `path`.
@@ -189,30 +189,35 @@ fn jsonb_array_update_where_batch(
         error!("updates_array must be a JSONB array");
     };
 
-    let mut updates: Vec<(Value, Object)> = entries
+    let mut updates: Vec<(Value, Object, usize)> = entries
         .iter()
         .filter_map(|entry| {
             let entry = entry.as_object()?;
             let key = entry.get(b"match_value")?;
             let updates = entry.get(b"updates")?.as_object()?;
             // An object or array never equals an element's key.
-            key.is_scalar().then_some((key, updates))
+            key.is_scalar()
+                .then(|| (key, updates, updates.unpacked_size()))
         })
         .collect();
     // Sorted for lookup by value. The sort is stable and `dedup_by` keeps the first
     // of equal keys.
-    updates.sort_by(|(a, _), (b, _)| a.compare(*b));
-    updates.dedup_by(|(b, _), (a, _)| a.compare(*b).is_eq());
+    updates.sort_by(|(a, ..), (b, ..)| a.compare(*b));
+    updates.dedup_by(|(b, ..), (a, ..)| a.compare(*b).is_eq());
 
+    let mut allowance = Allowance::new();
     rebuild_array(doc, array_path, |out, array| {
         for element in array.iter() {
             let hit = element.as_object().and_then(|object| {
                 let id = object.get(match_key.as_bytes())?;
-                let found = updates.binary_search_by(|(key, _)| key.compare(id)).ok()?;
-                Some((object, updates[found].1))
+                let found = updates.binary_search_by(|(key, ..)| key.compare(id)).ok()?;
+                Some((object, updates[found]))
             });
             match hit {
-                Some((object, updates)) => out.merged(object, updates),
+                Some((object, (_, updates, size))) => {
+                    allowance.reserve(size).unwrap_or_else(|e| error!("{}", e));
+                    out.merged(object, updates);
+                }
                 None => out.value(element),
             }
         }
@@ -238,21 +243,19 @@ fn jsonb_array_update_multi_row(
     // Every row is computed now: the iterator runs on across several calls from
     // PostgreSQL, and the arguments live only for the first. pgrx runs this function
     // in the memory context of the whole set, so the results do outlive it.
-    let results: Vec<_> = targets
-        .iter()
-        .flatten()
-        .map(|target| {
+    let mut targets = targets.iter().flatten();
+    let mut scratch = Scratch::new();
+    let mut results = Vec::new();
+    // Reading a target from the array copies it, so that is part of the work too.
+    while let Some(result) = scratch.run(|| {
+        targets.next().map(|target| {
             require_array(target.root(), array_path);
             let doc = target.require_object("target");
-            (edit_first_match(
-                doc,
-                array_path,
-                match_key,
-                wanted,
-                Some(updates),
-            ),)
+            edit_first_match(doc, array_path, match_key, wanted, Some(updates))
         })
-        .collect();
+    }) {
+        results.push((result,));
+    }
     TableIterator::new(results)
 }
 

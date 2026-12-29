@@ -33,12 +33,15 @@ A document nested deeply enough overflows the stack of code that recurses, which
 
 ### Exhausted memory or time
 
-- Array indexes, padding, the number of operations and the copies made by one call are [limited](../api-reference.md#limits),
+- Array indexes, padding, the number of operations and the memory a call may use beyond its arguments are [limited](../api-reference.md#limits),
   so that a small argument cannot demand a large amount of memory.
 - `statement_timeout` and `pg_cancel_backend` stop every function that walks a document.
 
 What remains: work and memory grow with the size of the document and of the changeset, and the two multiply in
-`jsonb_apply_changeset`, where each array operation searches its array. Limit the size of what users may send, and set a
+`jsonb_apply_changeset`, where each array operation searches its array. That function also holds the whole document in
+memory in a form that can take 50 times its stored size, if it consists of many small objects. When the system refuses
+it memory (a limit on address space, or `vm.overcommit_memory = 2`), the server process ends and PostgreSQL restarts all
+connections, where PostgreSQL's own functions raise an "out of memory" error. Limit the size of what users may send, and set a
 `statement_timeout`.
 
 ### Wrong results

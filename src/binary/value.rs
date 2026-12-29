@@ -1,11 +1,12 @@
 //! Reading documents in the form in which `PostgreSQL` stores them.
 
 use std::cmp::Ordering;
+use std::ffi::{c_char, CStr};
 use std::marker::PhantomData;
 
 use pgrx::pg_sys;
 use pgrx::prelude::*;
-use pgrx::AnyNumeric;
+use pgrx::{direct_function_call_as_datum, AnyNumeric};
 
 use super::datum::RawJsonb;
 
@@ -209,7 +210,19 @@ impl Number<'_> {
 
     /// The exact decimal text, as `PostgreSQL` prints it.
     pub fn to_text(self) -> String {
-        self.to_numeric().to_string()
+        // SAFETY: `raw` is a live `numeric`, from a value that holds one. The output
+        // function returns a new C string, which nothing else refers to.
+        unsafe {
+            let text = direct_function_call_as_datum(
+                pg_sys::numeric_out,
+                &[Some(pg_sys::Datum::from(self.raw))],
+            )
+            .expect("is not null")
+            .cast_mut_ptr::<c_char>();
+            let copy = CStr::from_ptr(text).to_string_lossy().into_owned();
+            pg_sys::pfree(text.cast());
+            copy
+        }
     }
 }
 
@@ -224,11 +237,7 @@ struct Container<'a> {
 
 impl<'a> Container<'a> {
     fn walk(self) -> Walk<'a> {
-        let mut walk = Walk {
-            // SAFETY: the container is live, by the invariant of the type.
-            iterator: unsafe { pg_sys::JsonbIteratorInit(self.raw) },
-            current: Value::null(),
-        };
+        let mut walk = Walk::new(self);
         // The first token only opens the container.
         walk.advance();
         walk
@@ -252,20 +261,37 @@ struct Walk<'a> {
     current: Value<'a>,
 }
 
-impl Walk<'_> {
+impl<'a> Walk<'a> {
+    fn new(container: Container<'a>) -> Self {
+        Self {
+            // SAFETY: the container is live, by the invariant of the type.
+            iterator: unsafe { pg_sys::JsonbIteratorInit(container.raw) },
+            current: Value::null(),
+        }
+    }
+
+    /// Move to the next token, passing over the content of nested containers.
+    fn advance(&mut self) -> pg_sys::JsonbIteratorToken::Type {
+        self.next_token(true)
+    }
+
     /// Move to the next token.
     ///
     /// Every loop over a document goes through here, so that all of them can be
     /// cancelled: `statement_timeout` and `pg_cancel_backend` take effect only where
     /// interrupts are checked.
     #[inline]
-    fn advance(&mut self) -> pg_sys::JsonbIteratorToken::Type {
+    fn next_token(&mut self, skip_nested: bool) -> pg_sys::JsonbIteratorToken::Type {
         pgrx::check_for_interrupts();
         // SAFETY: the iterator came from `JsonbIteratorInit`. At the end PostgreSQL
         // sets it to null, which it accepts, and then only reports the end again.
         // The value points into the container, which outlives the walk.
         unsafe {
-            pg_sys::JsonbIteratorNext(&raw mut self.iterator, &raw mut self.current.raw, true)
+            pg_sys::JsonbIteratorNext(
+                &raw mut self.iterator,
+                &raw mut self.current.raw,
+                skip_nested,
+            )
         }
     }
 }
@@ -284,6 +310,18 @@ impl<'a> Object<'a> {
                 &raw mut key,
             ))
         }
+    }
+
+    /// About how much memory pushing the content to a builder takes. Strings and
+    /// numbers are borrowed until the document is finished, but nested containers are
+    /// unpacked.
+    pub fn unpacked_size(self) -> usize {
+        let mut walk = Walk::new(self.0);
+        let mut tokens = 0;
+        while walk.next_token(false) != pg_sys::JsonbIteratorToken::WJB_DONE {
+            tokens += 1;
+        }
+        tokens * size_of::<pg_sys::JsonbPair>()
     }
 
     pub fn iter(self) -> impl Iterator<Item = (&'a [u8], Value<'a>)> {
@@ -346,4 +384,14 @@ impl RawJsonb {
 /// Text from a document as a string. The database is UTF-8, so it always is one.
 pub fn as_utf8(text: &[u8]) -> &str {
     std::str::from_utf8(text).unwrap_or_else(|e| error!("invalid UTF-8 in jsonb string: {}", e))
+}
+
+/// Raise an error if the stack is nearly used up.
+///
+/// Every function that recurses into a document calls this at each level. Their
+/// limits on nesting keep them within the default `max_stack_depth`, but not within
+/// what is left of it when they are called from deep inside a query.
+pub fn check_stack_depth() {
+    // SAFETY: it only compares the stack pointer with a limit.
+    unsafe { pg_sys::check_stack_depth() }
 }
