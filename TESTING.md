@@ -573,3 +573,4 @@ just test        # Full testing
 - Generates coverage reports
 
 **Key takeaway**: Always use `cargo pgrx test`, never `cargo test` ✅
+[A link that must fail](does-not-exist.md)
