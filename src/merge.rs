@@ -383,7 +383,7 @@ pub fn jsonb_smart_patch_array_reference(
     // Validate updates is an object
     let Some(updates_obj) = source.0.as_object() else {
         error!(
-            "updates argument must be a JSONB object, got: {}",
+            "source argument must be a JSONB object, got: {}",
             value_type_name(&source.0)
         );
     };

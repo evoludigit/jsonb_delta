@@ -32,7 +32,7 @@
 //! operator across the whole size sweep and refuses to report a ratio if they
 //! ever differ.
 
-use crate::depth::Allowance;
+use crate::depth::{excerpt, validate_path_length, Allowance};
 use pgrx::pg_sys;
 use pgrx::prelude::*;
 use pgrx::PgMemoryContexts;
@@ -350,12 +350,8 @@ fn is_object(j: &RawJsonb) -> bool {
 #[allow(clippy::needless_pass_by_value)]
 #[pg_extern(immutable, parallel_safe, strict)]
 fn jsonb_merge_shallow(target: RawJsonb, source: RawJsonb) -> RawJsonb {
-    if !is_object(&target) {
-        error!("target argument must be a JSONB object");
-    }
-    if !is_object(&source) {
-        error!("source argument must be a JSONB object");
-    }
+    require_object(&target, "target");
+    require_object(&source, "source");
 
     // Reason: every pointer below is either freshly obtained from a detoasted
     // datum or produced by the palloc'ing jsonb builder, and none escape the
@@ -614,17 +610,12 @@ unsafe fn array_at(
     }
 }
 
-/// Raise the serde versions' error unless `updates` is an object. Merging a
-/// non-object would otherwise be a silent no-op.
-///
-/// # Safety
-///
-/// `updates` must wrap a live, detoasted document.
-unsafe fn require_object_updates(updates: &RawJsonb) {
-    if !is_object(updates) {
+/// Raise unless `value`, the argument called `name`, is an object.
+fn require_object(value: &RawJsonb, name: &str) {
+    if !is_object(value) {
         // Reason: reading the root value dereferences the detoasted datum.
-        let found = unsafe { jsonb_type_name(&root_as_value(updates)) };
-        error!("updates argument must be a JSONB object, got: {}", found);
+        let found = unsafe { jsonb_type_name(&root_as_value(value)) };
+        error!("{} argument must be a JSONB object, got: {}", name, found);
     }
 }
 
@@ -667,29 +658,20 @@ fn jsonb_array_update_where(
     updates: RawJsonb,
 ) -> RawJsonb {
     crate::array_ops::validate_match_key(match_key).unwrap_or_else(|e| error!("{}", e));
-    if !is_object(&target) {
-        error!("target argument must be a JSONB object");
-    }
+    require_object(&target, "target");
     // Reason: pointers come from detoasted datums and the palloc'ing builder.
     unsafe {
         // Matches the serde implementation, which errors rather than no-ops here.
         match array_at(target.container(), array_path) {
-            None => error!("Path '{}' does not exist in document", array_path),
+            None => error!("Path '{}' does not exist in document", excerpt(array_path)),
             Some(Err(found)) => error!(
                 "Path '{}' does not point to an array, found: {}",
-                array_path, found
+                excerpt(array_path),
+                found
             ),
             Some(Ok(())) => {}
         }
-        // Validated whether or not an element matches, as the serde version does.
-        if !depth_within(&root_as_value(&updates), 0, crate::MAX_JSONB_DEPTH) {
-            error!(
-                "JSONB nesting too deep (max {}, found depth {})",
-                crate::MAX_JSONB_DEPTH,
-                crate::MAX_JSONB_DEPTH + 1
-            );
-        }
-        require_object_updates(&updates);
+        require_object(&updates, "updates");
         let mv = root_as_value(&match_value);
         RawJsonb(rebuild_with_array_transform(
             target.container(),
@@ -716,9 +698,7 @@ fn jsonb_array_delete_where(
     match_value: RawJsonb,
 ) -> RawJsonb {
     crate::array_ops::validate_match_key(match_key).unwrap_or_else(|e| error!("{}", e));
-    if !is_object(&target) {
-        error!("target argument must be a JSONB object");
-    }
+    require_object(&target, "target");
     // Reason: pointers come from detoasted datums and the palloc'ing builder.
     unsafe {
         let mv = root_as_value(&match_value);
@@ -771,20 +751,19 @@ fn jsonb_smart_patch_array(
     match_value: RawJsonb,
 ) -> RawJsonb {
     crate::array_ops::validate_match_key(match_key).unwrap_or_else(|e| error!("{}", e));
-    if !is_object(&target) {
-        error!("target argument must be a JSONB object");
-    }
+    require_object(&target, "target");
     // Reason: pointers come from detoasted datums and the palloc'ing builder.
     unsafe {
         match array_at(target.container(), array_path) {
-            None => error!("Path '{}' does not exist in document", array_path),
+            None => error!("Path '{}' does not exist in document", excerpt(array_path)),
             Some(Err(found)) => error!(
                 "Path '{}' does not point to an array, found: {}",
-                array_path, found
+                excerpt(array_path),
+                found
             ),
             Some(Ok(())) => {}
         }
-        require_object_updates(&source);
+        require_object(&source, "source");
         let mv = root_as_value(&match_value);
         RawJsonb(rebuild_with_array_transform(
             target.container(),
@@ -819,16 +798,14 @@ fn jsonb_array_update_where_batch(
     updates_array: RawJsonb,
 ) -> RawJsonb {
     crate::array_ops::validate_match_key(match_key).unwrap_or_else(|e| error!("{}", e));
-    if !is_object(&target) {
-        error!("target argument must be a JSONB object");
-    }
+    require_object(&target, "target");
 
     // Reason: pointers come from detoasted datums and the palloc'ing builder.
     unsafe {
         // The serde version raises on all three of these rather than no-oping.
         match array_at(target.container(), array_path) {
-            None => error!("Path '{}' does not exist in document", array_path),
-            Some(Err(_)) => error!("Path '{}' does not point to an array", array_path),
+            None => error!("Path '{}' does not exist in document", excerpt(array_path)),
+            Some(Err(_)) => error!("Path '{}' does not point to an array", excerpt(array_path)),
             Some(Ok(())) => {}
         }
         // A top-level scalar is stored as an array too, flagged as a scalar.
@@ -1058,14 +1035,14 @@ unsafe fn resolve_path_object(
         if c.is_null() {
             if path.len() == 1 {
                 error!(
-                    "Path navigation failed: expected object at {:?}, got: {}",
-                    &full[..depth],
+                    "Path navigation failed: expected object at {}, got: {}",
+                    excerpt(&format!("{:?}", &full[..depth])),
                     jsonb_type_name(v)
                 );
             }
             error!(
-                "Path navigation failed at {:?}, expected object, got: {}",
-                &full[..=depth],
+                "Path navigation failed at {}, expected object, got: {}",
+                excerpt(&format!("{:?}", &full[..=depth])),
                 jsonb_type_name(v)
             );
         }
@@ -1133,8 +1110,8 @@ unsafe fn push_merged_at_path(
                     let target = object_container(&child);
                     if target.is_null() {
                         error!(
-                            "Cannot merge into non-object at path {:?}, found: {}",
-                            full,
+                            "Cannot merge into non-object at path {}, found: {}",
+                            excerpt(&format!("{full:?}")),
                             jsonb_type_name(&child)
                         );
                     }
@@ -1183,24 +1160,27 @@ unsafe fn push_merged_at_path(
 
 /// Merge `source` into the object at `path`, creating it if absent.
 ///
-/// Behaviourally identical to `jsonb_merge_at_path`, error messages included.
+/// A NULL path element raises, as in `jsonb_set`: skipping it would merge at
+/// another place than the caller asked for.
 // Reason: `#[pg_extern]` requires owned arguments, as above.
 #[allow(clippy::needless_pass_by_value)]
 #[pg_extern(immutable, parallel_safe, strict)]
 fn jsonb_merge_at_path(target: RawJsonb, source: RawJsonb, path: pgrx::Array<&str>) -> RawJsonb {
     // Reason: pointers come from detoasted datums and the palloc'ing builder.
     unsafe {
+        require_object(&source, "source");
         let source_root = root_as_value(&source);
-        if object_container(&source_root).is_null() {
-            error!(
-                "source argument must be a JSONB object, got: {}",
-                jsonb_type_name(&source_root)
-            );
-        }
         let source_c = source_root.val.binary.data;
 
-        // NULL elements are skipped, matching `path.iter().flatten()`.
-        let segments: Vec<&str> = path.iter().flatten().collect();
+        // The rebuild recurses once per segment.
+        validate_path_length(path.len()).unwrap_or_else(|e| error!("Invalid path: {}", e));
+        let segments: Vec<&str> = path
+            .iter()
+            .enumerate()
+            .map(|(i, segment)| {
+                segment.unwrap_or_else(|| error!("path element at position {} is null", i + 1))
+            })
+            .collect();
 
         if segments.is_empty() {
             if !is_object(&target) {
@@ -1379,6 +1359,7 @@ fn jsonb_deep_merge(target: RawJsonb, source: RawJsonb) -> RawJsonb {
     // Reason: pointers come from detoasted datums and the palloc'ing builder.
     unsafe {
         let sroot = root_as_value(&source);
+        // The merge recurses into the levels that both sides share.
         if !depth_within(&sroot, 0, crate::MAX_JSONB_DEPTH) {
             error!(
                 "JSONB nesting too deep (max {}, found depth {})",
@@ -1573,26 +1554,25 @@ unsafe fn collect_elements(array: *mut pg_sys::JsonbContainer) -> Vec<pg_sys::Js
 /// Behaviourally identical to `jsonb_array_insert_where`: the array is created if
 /// the key is absent, a non-object target and a non-array value at the key each
 /// raise, and the ordering is the same `partition_point` placement.
-// Reason: `#[pg_extern]` requires owned arguments, as above. Deliberately NOT
-// strict, matching the serde original -- sort_key / sort_order are optional.
+// Reason: `#[pg_extern]` requires owned arguments, as above. Not strict because
+// sort_key and sort_order are optional; NULL elsewhere returns NULL, as in the
+// other functions.
 #[allow(clippy::needless_pass_by_value)]
 #[pg_extern(immutable, parallel_safe)]
 fn jsonb_array_insert_where(
-    target: RawJsonb,
-    array_path: &str,
-    new_element: RawJsonb,
+    target: Option<RawJsonb>,
+    array_path: Option<&str>,
+    new_element: Option<RawJsonb>,
     sort_key: Option<&str>,
     sort_order: Option<&str>,
-) -> RawJsonb {
+) -> Option<RawJsonb> {
+    let (Some(target), Some(array_path), Some(new_element)) = (target, array_path, new_element)
+    else {
+        return None;
+    };
     // Reason: pointers come from detoasted datums and the palloc'ing builder.
     unsafe {
-        if !is_object(&target) {
-            let t = root_as_value(&target);
-            error!(
-                "target must be a JSONB object, got: {}",
-                jsonb_type_name(&t)
-            );
-        }
+        require_object(&target, "target");
         let new_elem = root_as_value(&new_element);
 
         let mut state = JsonbBuilder::new();
@@ -1629,7 +1609,7 @@ fn jsonb_array_insert_where(
             {
                 error!(
                     "path '{}' must point to an array or not exist, got: {}",
-                    array_path,
+                    excerpt(array_path),
                     jsonb_type_name(&val)
                 );
             }
@@ -1653,7 +1633,7 @@ fn jsonb_array_insert_where(
             pg_sys::JsonbIteratorToken::WJB_END_OBJECT,
             std::ptr::null_mut(),
         );
-        RawJsonb(pg_sys::JsonbValueToJsonb(state.finish()))
+        Some(RawJsonb(pg_sys::JsonbValueToJsonb(state.finish())))
     }
 }
 
@@ -1861,42 +1841,23 @@ unsafe fn push_value_for_level(
 /// Set `value` at `path` in `target`, creating intermediates, without
 /// materializing the document.
 ///
-/// Behaviourally identical to `jsonb_delta_set_path`, error text included. One
-/// deliberate divergence: the rebuild recurses one level per path segment, so a
-/// path longer than `MAX_JSONB_DEPTH` segments is rejected rather than risking
-/// the backend stack -- the serde version had the same latent unbounded
-/// recursion at output-serialization time and simply never guarded it.
+/// The rebuild recurses once per path segment, which `parse_path` limits.
 // Reason: `#[pg_extern]` requires owned arguments, as above.
 #[allow(clippy::needless_pass_by_value)]
 #[pg_extern(immutable, parallel_safe, strict)]
 fn jsonb_delta_set_path(target: RawJsonb, path: &str, value: RawJsonb) -> RawJsonb {
-    let segments =
-        crate::path::parse_path(path).unwrap_or_else(|e| error!("Invalid path '{}': {}", path, e));
-    if segments.len() > crate::MAX_JSONB_DEPTH {
-        error!(
-            "Failed to set path '{}': path has {} segments, exceeds maximum depth {}",
-            path,
-            segments.len(),
-            crate::MAX_JSONB_DEPTH
-        );
-    }
+    let segments = crate::path::parse_path(path)
+        .unwrap_or_else(|e| error!("Invalid path '{}': {}", excerpt(path), e));
     // Reason: pointers come from detoasted datums and the palloc'ing builder.
     unsafe {
         let vroot = root_as_value(&value);
-        if !depth_within(&vroot, 0, crate::MAX_JSONB_DEPTH) {
-            error!(
-                "JSONB nesting too deep (max {}, found depth {})",
-                crate::MAX_JSONB_DEPTH,
-                crate::MAX_JSONB_DEPTH + 1
-            );
-        }
         // Every index is validated (serde does this lazily while navigating; the
         // first over-limit index errors first either way, since the path is one
         // chain).
         for seg in &segments {
             if let crate::path::PathSegment::Index(idx) = seg {
                 crate::depth::validate_array_index(*idx, crate::depth::MAX_JSONB_ARRAY_SIZE)
-                    .unwrap_or_else(|e| error!("Failed to set path '{}': {}", path, e));
+                    .unwrap_or_else(|e| error!("Failed to set path '{}': {}", excerpt(path), e));
             }
         }
         let troot = root_as_value(&target);
@@ -1908,7 +1869,7 @@ fn jsonb_delta_set_path(target: RawJsonb, path: &str, value: RawJsonb) -> RawJso
             &mut state,
             &mut Allowance::new(),
         )
-        .unwrap_or_else(|e| error!("Failed to set path '{}': {}", path, e));
+        .unwrap_or_else(|e| error!("Failed to set path '{}': {}", excerpt(path), e));
         RawJsonb(pg_sys::JsonbValueToJsonb(state.finish()))
     }
 }
@@ -2070,15 +2031,7 @@ fn jsonb_delta_array_update_where_path(
 ) -> RawJsonb {
     crate::array_ops::validate_match_key(match_key).unwrap_or_else(|e| error!("{}", e));
     let segments = crate::path::parse_path(update_path)
-        .unwrap_or_else(|e| error!("Invalid update path '{}': {}", update_path, e));
-    if segments.len() > crate::MAX_JSONB_DEPTH {
-        error!(
-            "Invalid update path '{}': path has {} segments, exceeds maximum {}",
-            update_path,
-            segments.len(),
-            crate::MAX_JSONB_DEPTH
-        );
-    }
+        .unwrap_or_else(|e| error!("Invalid update path '{}': {}", excerpt(update_path), e));
     // Reason: pointers come from detoasted datums and the palloc'ing builder.
     unsafe {
         // The array must be present at the top-level key and be an array. A
@@ -2099,24 +2052,19 @@ fn jsonb_delta_array_update_where_path(
             None
         };
         match arr_val {
-            None => error!("Array path '{}' does not exist in document", array_key),
+            None => error!(
+                "Array path '{}' does not exist in document",
+                excerpt(array_key)
+            ),
             Some(v) if array_container(&v).is_null() => error!(
                 "Path '{}' does not point to an array, found: {}",
-                array_key,
+                excerpt(array_key),
                 jsonb_type_name(&v)
             ),
             Some(_) => {}
         }
 
-        // Depth is validated before any match is sought, exactly as serde does.
         let uroot = root_as_value(&update_value);
-        if !depth_within(&uroot, 0, crate::MAX_JSONB_DEPTH) {
-            error!(
-                "JSONB nesting too deep (max {}, found depth {})",
-                crate::MAX_JSONB_DEPTH,
-                crate::MAX_JSONB_DEPTH + 1
-            );
-        }
         let mv = root_as_value(&match_value);
 
         // Rebuild the document, transforming the first matching element only.
@@ -2218,13 +2166,13 @@ unsafe fn update_one_row(
         let found =
             pg_sys::findJsonbValueFromContainer(target.container(), pg_sys::JB_FOBJECT, &raw mut k);
         if found.is_null() {
-            error!("Path '{}' does not exist in document", array_path);
+            error!("Path '{}' does not exist in document", excerpt(array_path));
         }
         let fv = *found;
         if array_container(&fv).is_null() {
             error!(
                 "Path '{}' does not point to an array, found: {}",
-                array_path,
+                excerpt(array_path),
                 jsonb_type_name(&fv)
             );
         }
@@ -2267,9 +2215,7 @@ fn jsonb_array_update_multi_row(
     // so the result documents outlive the iteration. Only the finished set is
     // handed to the iterator, which captures nothing borrowed.
     unsafe {
-        if !is_object(&updates) {
-            error!("updates argument must be a JSONB object");
-        }
+        require_object(&updates, "updates");
         let mv = root_as_value(&match_value);
         let updates_c = updates.container();
         // NULL elements are skipped, matching `targets.iter().flatten()`.
@@ -2881,29 +2827,6 @@ mod tests {
         }
     }
 
-    /// `updates` deeper than the documented 1000-level cap raises, matched or
-    /// not; at the cap it merges. Asserted directly rather than against serde,
-    /// which trips its ~128-level parse limit first (see
-    /// `deep_merge_enforces_documented_depth_limit`).
-    #[pg_test]
-    fn array_update_enforces_documented_depth_limit() {
-        let nested = |n: usize| format!(r#"(repeat('{{"a":',{n})||'1'||repeat('}}',{n}))::jsonb"#);
-        for mv in ["2", "99"] {
-            assert_eq!(
-                outcome(&format!(
-                    "jsonb_array_update_where('{DOC}','posts','id','{mv}',{})",
-                    nested(1001)
-                )),
-                "ERROR: JSONB nesting too deep (max 1000, found depth 1001)"
-            );
-        }
-        let at_cap = outcome(&format!(
-            "jsonb_array_update_where('{DOC}','posts','id','2',{}) -> 'posts' -> 1 ? 'a'",
-            nested(1000)
-        ));
-        assert_eq!(at_cap, "true");
-    }
-
     #[pg_test]
     fn text_and_uuid_match_keys() {
         let doc = r#"{"posts":[{"id":"a-1","t":"x"},{"id":"3f2a-uuid","t":"y"}]}"#;
@@ -3461,20 +3384,6 @@ mod tests {
         }
     }
 
-    /// Value depth is enforced at the documented 1000-level cap, the same
-    /// deliberate divergence as deep merge (the serde original trips `serde_json`'s
-    /// ~128 parse limit long before its own guard). Asserted directly.
-    #[pg_test]
-    fn set_path_enforces_documented_depth_limit() {
-        let out = outcome(
-            r#"jsonb_delta_set_path('{}','a',(repeat('{"a":',1001)||'1'||repeat('}',1001))::jsonb)"#,
-        );
-        assert_eq!(
-            out,
-            "ERROR: JSONB nesting too deep (max 1000, found depth 1001)"
-        );
-    }
-
     /// Nested field update inside the first matched array element: the common
     /// key-terminated paths, plus the trailing-index no-op quirk, first-match,
     /// intermediate creation, destructive type replacement, and no-match.
@@ -3661,17 +3570,6 @@ mod tests {
                 ),
             );
         }
-    }
-
-    #[pg_test]
-    fn array_update_where_path_enforces_depth_limit() {
-        let out = outcome(
-            r#"jsonb_delta_array_update_where_path('{"u":[{"id":1}]}','u','id','1','x',(repeat('{"a":',1001)||'1'||repeat('}',1001))::jsonb)"#,
-        );
-        assert_eq!(
-            out,
-            "ERROR: JSONB nesting too deep (max 1000, found depth 1001)"
-        );
     }
 
     #[pg_test]

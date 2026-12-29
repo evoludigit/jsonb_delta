@@ -289,7 +289,10 @@ pub fn jsonb_array_update_multi_row_reference(
     validate_match_key(match_key).unwrap_or_else(|e| error!("{}", e));
 
     let Some(updates_obj) = updates.0.as_object() else {
-        error!("updates argument must be a JSONB object")
+        error!(
+            "updates argument must be a JSONB object, got: {}",
+            value_type_name(&updates.0)
+        )
     };
     let updates_obj = updates_obj.clone();
 
@@ -482,7 +485,7 @@ pub fn jsonb_array_insert_where_reference(
     // Get or create array at path
     let Some(target_obj) = target_value.as_object_mut() else {
         error!(
-            "target must be a JSONB object, got: {}",
+            "target argument must be a JSONB object, got: {}",
             value_type_name(&target_value)
         );
     };

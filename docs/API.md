@@ -236,6 +236,10 @@ jsonb_delta_array_update_where_path(target jsonb, array_key text, match_key text
 - Array indexing: `field[0]` → access array elements
 - Combined: `orders[0].items[1].price` → complex nested navigation
 
+A malformed path raises an error: an unclosed bracket (`a[1`), a leading,
+trailing or double dot, a dot before a bracket (`a.[0]`), or a key right after an
+index (`a[0]b`).
+
 **Example**:
 
 ```sql
@@ -572,7 +576,7 @@ SELECT jsonb_apply_changeset(
 
 All functions in this extension are marked as:
 - **IMMUTABLE**: Same inputs always produce same outputs (enables caching and query optimization)
-- **STRICT**: Returns NULL if any input is NULL (PostgreSQL can short-circuit evaluation)
+- **STRICT**: Returns NULL if any input is NULL, see [NULL Arguments](#null-arguments) (PostgreSQL can short-circuit evaluation)
 - **PARALLEL SAFE**: Can be safely executed in parallel query plans
 
 For detailed performance benchmarks and comparisons with native PostgreSQL operations, see [PERFORMANCE.md](./PERFORMANCE.md).
@@ -588,7 +592,7 @@ Example error:
 
 ```sql
 SELECT jsonb_merge_shallow('"not an object"'::jsonb, '{}'::jsonb);
--- ERROR: target argument must be a JSONB object, got String
+-- ERROR: target argument must be a JSONB object, got: string
 ```
 
 ## Security & Limits
@@ -613,7 +617,22 @@ Individual key segments in dot-notation paths are capped at **256 bytes**. Longe
 
 ### Nesting Depth
 
-JSONB documents passed to all functions are validated against a maximum nesting depth of **1,000 levels**. Deeper documents return an error: `JSONB nesting too deep (max 1000, found depth N)`.
+A limit of **1,000 levels** applies where a function has to descend into a document level by level:
+
+- `jsonb_apply_changeset`: the document and the operations
+- `jsonb_deep_merge`: `source`
+
+Deeper documents return an error: `JSONB nesting too deep (max 1000, found depth 1001)`.
+The other functions copy what they do not change without descending into it, and accept any document PostgreSQL can store.
+
+### Path Length
+
+A path may have at most **1,000 segments**, whether given as text or as an array. Longer ones return an error: `Invalid path: path has more than 1000 segments`.
+
+### NULL Arguments
+
+Every function returns NULL if an argument is NULL, except for the optional `sort_key` and `sort_order` of `jsonb_array_insert_where`.
+A NULL *element* in the `path` array of `jsonb_merge_at_path` or `jsonb_smart_patch_nested` raises an error.
 
 ### Non-empty `match_key`
 

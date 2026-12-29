@@ -44,7 +44,7 @@ This document describes the security threat model for jsonb_delta using the **ST
 - ✅ PostgreSQL memory limits (work_mem, max_stack_depth)
 - ✅ O(n) time complexity algorithms
 - ✅ No unbounded recursion
-- ✅ **Explicit depth limit: MAX 1000 levels** on merged and inserted values in functions that recurse
+- ✅ **Explicit depth limit: MAX 1000 levels** where a function recurses, and max 1000 path segments
 - ✅ `statement_timeout` stops every function that walks a document (`src/resource_limits.rs`)
 - ✅ Per-call limits on array padding and on copies of one value
 - ✅ Clear error messages for violations

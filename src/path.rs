@@ -5,7 +5,9 @@
 
 use serde_json::Value;
 
-use crate::depth::{validate_array_index, Allowance, MAX_JSONB_ARRAY_SIZE};
+use crate::depth::{
+    excerpt, validate_array_index, validate_path_length, Allowance, MAX_JSONB_ARRAY_SIZE,
+};
 
 /// Maximum allowed length (in bytes) for a single key segment in a path.
 const MAX_KEY_LENGTH: usize = 256;
@@ -34,7 +36,10 @@ pub enum PathSegment {
 /// - The path contains consecutive dots (e.g., `a..b`)
 /// - Array index is empty (e.g., `a[]`)
 /// - Array index is not a valid number
-/// - Unexpected closing bracket appears (e.g., `a]`)
+/// - A bracket is not closed or not opened (e.g., `a[1`, `a]`)
+/// - It starts or ends with a dot, or a dot precedes a bracket (e.g., `a.[0]`)
+/// - A key follows an index without a dot (e.g., `a[0]b`)
+/// - It has more than 1000 segments
 ///
 /// # Examples
 /// ```
@@ -60,62 +65,76 @@ pub enum PathSegment {
 /// );
 /// ```
 pub fn parse_path(path: &str) -> Result<Vec<PathSegment>, String> {
-    let mut segments = Vec::new();
-    let mut current_key = String::new();
-    let mut chars = path.chars().peekable();
-
-    while let Some(ch) = chars.next() {
-        match ch {
-            '.' => {
-                if !current_key.is_empty() {
-                    segments.push(PathSegment::Key(current_key.clone()));
-                    current_key.clear();
-                }
-                // Skip consecutive dots or leading dots
-                if chars.peek() == Some(&'.') {
-                    return Err("Invalid path: consecutive dots".into());
-                }
-            }
-            '[' => {
-                if !current_key.is_empty() {
-                    segments.push(PathSegment::Key(current_key.clone()));
-                    current_key.clear();
-                }
-                // Parse index
-                let index_str: String = chars.by_ref().take_while(|&c| c != ']').collect();
-
-                if index_str.is_empty() {
-                    return Err("Invalid path: empty array index".into());
-                }
-
-                let index = index_str
-                    .parse::<usize>()
-                    .map_err(|_| format!("Invalid array index: {index_str}"))?;
-                segments.push(PathSegment::Index(index));
-            }
-            ']' => {
-                return Err("Invalid path: unexpected closing bracket".into());
-            }
-            _ => {
-                current_key.push(ch);
-                if current_key.len() > MAX_KEY_LENGTH {
-                    return Err(format!(
-                        "Invalid path: key segment exceeds maximum allowed length {MAX_KEY_LENGTH}"
-                    ));
-                }
-            }
-        }
-    }
-
-    if !current_key.is_empty() {
-        segments.push(PathSegment::Key(current_key));
-    }
-
-    if segments.is_empty() {
+    if path.is_empty() {
         return Err("Invalid path: empty path".into());
     }
 
-    Ok(segments)
+    let mut segments = Vec::new();
+    let mut rest = path;
+    loop {
+        if let Some(bracketed) = rest.strip_prefix('[') {
+            let (index, tail) = parse_index(bracketed)?;
+            segments.push(PathSegment::Index(index));
+            rest = tail;
+        } else {
+            let (key, tail) = parse_key(rest)?;
+            segments.push(PathSegment::Key(key.into()));
+            rest = tail;
+        }
+        validate_path_length(segments.len()).map_err(|e| format!("Invalid path: {e}"))?;
+
+        if rest.is_empty() {
+            return Ok(segments);
+        }
+        // Only a key may follow a dot; an index follows its array directly.
+        if let Some(tail) = rest.strip_prefix('.') {
+            if tail.is_empty() {
+                return Err("Invalid path: trailing dot".into());
+            }
+            if tail.starts_with('[') {
+                return Err("Invalid path: expected a key after the dot".into());
+            }
+            rest = tail;
+        }
+    }
+}
+
+/// Parse the key that `text` starts with. Returns it with what follows.
+fn parse_key(text: &str) -> Result<(&str, &str), String> {
+    let (key, tail) = text.split_at(text.find(['.', '[', ']']).unwrap_or(text.len()));
+    if tail.starts_with(']') {
+        return Err("Invalid path: unexpected closing bracket".into());
+    }
+    if key.is_empty() {
+        return Err("Invalid path: consecutive dots or leading dot".into());
+    }
+    if key.len() > MAX_KEY_LENGTH {
+        return Err(format!(
+            "Invalid path: key segment exceeds maximum allowed length {MAX_KEY_LENGTH}"
+        ));
+    }
+    Ok((key, tail))
+}
+
+/// Parse the array index in `text`, which starts after its opening bracket.
+/// Returns it with what follows the closing one.
+fn parse_index(text: &str) -> Result<(usize, &str), String> {
+    let Some((digits, tail)) = text.split_once(']') else {
+        return Err("Invalid path: missing closing bracket".into());
+    };
+    if digits.is_empty() {
+        return Err("Invalid path: empty array index".into());
+    }
+    // `parse` alone would accept a leading plus sign.
+    let index = digits
+        .parse()
+        .ok()
+        .filter(|_| digits.bytes().all(|b| b.is_ascii_digit()))
+        .ok_or_else(|| format!("Invalid array index: {}", excerpt(digits)))?;
+    if !(tail.is_empty() || tail.starts_with(['.', '['])) {
+        return Err("Invalid path: expected a dot or a bracket after an array index".into());
+    }
+    Ok((index, tail))
 }
 
 /// Navigate to a value in a JSONB document using a parsed path
@@ -183,7 +202,7 @@ pub(crate) fn ensure_array_capacity(
 ///
 /// # Errors
 ///
-/// Returns an error if the path is empty, if an index is too large, or if
+/// Returns an error if the path is empty or too long, if an index is too large, or if
 /// reaching the path would pad arrays with too many nulls.
 ///
 /// # Panics
@@ -215,6 +234,7 @@ pub(crate) fn set_path_within(
     if path.is_empty() {
         return Err("Cannot set empty path".into());
     }
+    validate_path_length(path.len())?;
 
     // Navigate to the parent of the final segment
     let parent_path = &path[..path.len() - 1];
@@ -325,6 +345,56 @@ mod tests {
     #[test]
     fn test_parse_invalid_unexpected_bracket() {
         assert!(parse_path("a]").is_err());
+    }
+
+    #[test]
+    fn test_parse_rejects_malformed_paths() {
+        for (path, message) in [
+            ("a[1", "missing closing bracket"),
+            ("a[", "missing closing bracket"),
+            ("a[0]b", "after an array index"),
+            ("a[0]]", "after an array index"),
+            ("a.", "trailing dot"),
+            ("a[0].", "trailing dot"),
+            (".a", "leading dot"),
+            (".", "leading dot"),
+            ("a.[0]", "expected a key"),
+            ("a[+1]", "Invalid array index"),
+            ("a[-1]", "Invalid array index"),
+            ("a[ 1]", "Invalid array index"),
+        ] {
+            let error = parse_path(path).expect_err(path);
+            assert!(error.contains(message), "{path}: {error}");
+        }
+    }
+
+    #[test]
+    fn test_parse_accepts_consecutive_and_leading_indexes() {
+        assert_eq!(
+            parse_path("[0][1].a").unwrap(),
+            vec![
+                PathSegment::Index(0),
+                PathSegment::Index(1),
+                PathSegment::Key("a".into()),
+            ]
+        );
+    }
+
+    #[test]
+    fn test_path_length_is_limited() {
+        let path = |n: usize| vec!["a"; n].join(".");
+        assert_eq!(parse_path(&path(1000)).unwrap().len(), 1000);
+        assert!(parse_path(&path(1001)).is_err());
+
+        let long = vec![PathSegment::Key("a".into()); 1001];
+        assert!(set_path(&mut json!({}), &long[1..], json!(1)).is_ok());
+        assert!(set_path(&mut json!({}), &long, json!(1)).is_err());
+    }
+
+    #[test]
+    fn test_errors_do_not_echo_long_input() {
+        let error = parse_path(&format!("a[{}]", "x".repeat(10_000))).unwrap_err();
+        assert!(error.len() < 200, "{} bytes", error.len());
     }
 
     #[test]

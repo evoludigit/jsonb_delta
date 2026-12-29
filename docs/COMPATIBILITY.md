@@ -125,7 +125,7 @@ CREATE EXTENSION jsonb_delta;
 
 **Breaking Changes in v0.2.0**:
 - New nested path functions require explicit opt-in
-- Depth validation enabled by default (configurable limit: 1000 levels)
+- Nesting limited to 1000 levels in `jsonb_apply_changeset` and `jsonb_deep_merge`, path length to 1000 segments everywhere
 
 ## Compatibility Testing
 
