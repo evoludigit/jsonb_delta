@@ -16,9 +16,3 @@ config:
 # Ignore internal development documentation
 ignores:
   - ".phases/**"
-  - "docs/archive/**"
-  - "docs/implementation/**"
-  - "phase-1-complete.md"
-  - "ci-cd-improvement-plan.md"
-  - "clippy-analysis-summary.md"
-  - "A_PLUS_IMPLEMENTATION_COMPLETE.md"

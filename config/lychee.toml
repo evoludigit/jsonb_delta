@@ -4,8 +4,6 @@ include_fragments = "anchor-only"
 no_progress = true
 
 exclude_path = [
-    "(^|/)\\.archive",
-    "(^|/)docs/archive/",
     "(^|/)target/",
 ]
 

@@ -102,6 +102,13 @@ jobs:
           PGPORT="$PG_PORT" ./scripts/check_doc_examples.py \
             README.md SECURITY.md TESTING.md docs/*.md docs/security/*.md
 
+      # cargo pgrx install ships only the current version's script. The next tests
+      # also install older versions.
+      - name: Install the scripts of older versions
+        run: |
+          sudo cp sql/jsonb_delta--*.sql \
+            "$(/usr/lib/postgresql/${{ matrix.pg-version }}/bin/pg_config --sharedir)/extension/"
+
       - name: Test databases that are not UTF-8
         run: |
           PG_PORT=$(sudo pg_lsclusters -h | grep "^${{ matrix.pg-version }} main" | awk '{print $3}')
@@ -109,7 +116,7 @@ jobs:
             sudo -u postgres psql -p "$PG_PORT" -v ON_ERROR_STOP=1 \
               -c "CREATE DATABASE \"test_$encoding\" ENCODING '$encoding' LOCALE 'C' TEMPLATE template0;"
             sudo -u postgres psql -p "$PG_PORT" -d "test_$encoding" -v ON_ERROR_STOP=1 \
-              -c "CREATE EXTENSION jsonb_delta;" -f test/encoding_required.sql
+              -f test/encoding_required.sql
           done
 
       - name: Validate SQL schema generation
@@ -132,13 +139,6 @@ jobs:
       - name: Test extension upgrade path
         run: |
           PG_PORT=$(sudo pg_lsclusters -h | grep "^${{ matrix.pg-version }} main" | awk '{print $3}')
-          SHAREDIR=$(/usr/lib/postgresql/${{ matrix.pg-version }}/bin/pg_config --sharedir)
-
-          # cargo pgrx install ships only the current version's script; the
-          # older scripts and the upgrade scripts must be present to test
-          # ALTER EXTENSION ... UPDATE from a real 0.1.0 install.
-          sudo cp sql/jsonb_delta--*.sql "$SHAREDIR/extension/"
-
           sudo -u postgres psql -p "$PG_PORT" -c "DROP DATABASE IF EXISTS test_jsonb_delta_upgrade;" || true
           sudo -u postgres psql -p "$PG_PORT" -c "CREATE DATABASE test_jsonb_delta_upgrade;"
           sudo -u postgres psql -p "$PG_PORT" -d test_jsonb_delta_upgrade -v ON_ERROR_STOP=1 -f test/upgrade_path_test.sql

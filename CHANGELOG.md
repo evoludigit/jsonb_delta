@@ -5,7 +5,12 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-## [Unreleased]
+## [0.5.0]
+
+Exact values, limits on what a call may use, and strict arguments. **The SQL
+contract does not change**: the 16 functions keep their signatures. Some calls
+that were accepted now raise an error; see Changed.
+
 
 ### Added
 
@@ -15,7 +20,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
-- `jsonb_merge_at_path` and `jsonb_smart_patch_nested` limit `path` to 1,000
+- `jsonb_merge_at_path` and `jsonb_smart_patch_nested` limit `path` to 200
   elements. A path of some thousands of elements overflowed the stack and
   crashed the server.
 - `jsonb_apply_changeset` no longer alters values the changeset does not touch
@@ -26,6 +31,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `jsonb_delta_array_update_where_path` sets the value when the path ends in an
   array index, such as `tags[0]`. It left the value out without an error. A path
   that starts with an index, such as `[0]`, raises an error.
+- An operation of `jsonb_apply_changeset` whose `path` is missing or null raises
+  an error, except `merge` and `deep_merge`, where it is optional. A `set` with a
+  misspelled `path` replaced the whole document.
+- `jsonb_array_update_multi_row` frees its working memory after each document
+  instead of at the end.
+- Calls from deep inside a query respect `max_stack_depth`. With a raised setting,
+  a deeply nested document could overflow the stack and restart the server.
 - `jsonb_array_update_where_batch` refuses a scalar `updates_array` instead of
   returning the document unchanged.
 - `statement_timeout` and `pg_cancel_backend` now stop every function that walks
@@ -36,7 +48,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   repair: `chown root:root` on each directory of the archive, and on its files.
 - Release tarballs load on systems as old as Debian 12. Those of 0.4.1 need glibc
   2.39.
-
 - `jsonb_apply_changeset` inserts an element whose `sort_key` is null before the
   elements where it is null too, as it does for other equal values and as
   `jsonb_array_insert_where` does. It inserted it after them.
@@ -47,7 +58,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
-- **The database must use UTF-8.** In any other, every function raises an error.
+- **The database must use UTF-8.** In any other, every function raises an error,
+  and so do `CREATE EXTENSION` and `ALTER EXTENSION ... UPDATE`.
   Before, `jsonb_apply_changeset` and `jsonb_extract_id` replaced non-ASCII
   characters with `U+FFFD` there (#52), and non-ASCII `text` arguments were
   refused. See [Database Encoding](docs/COMPATIBILITY.md#database-encoding) to
@@ -60,9 +72,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `jsonb_array_insert_where` returns NULL when `target`, `array_path` or
   `new_element` is NULL, as the other functions do, instead of raising an error.
 - `jsonb_array_update_where`, `jsonb_delta_set_path` and
-  `jsonb_delta_array_update_where_path` accept new values nested deeper than
-  1,000 levels. The limit remains for `jsonb_apply_changeset` and for the
-  `source` of `jsonb_deep_merge`, which recurse (#30).
+  `jsonb_delta_array_update_where_path` accept new values however deeply
+  they are nested. They copy them without recursing (#30).
+- `jsonb_apply_changeset` and the `source` of `jsonb_deep_merge` accept 200 levels
+  of nesting, and a path may have 200 segments. The limit was 1,000, which took
+  more than half of the default stack.
 - A `sort_order` other than `ASC` and `DESC` raises an error. It meant `DESC`. In
   `jsonb_apply_changeset`, so does a `sort_key` or `sort_order` that is not a
   string; it was ignored.
@@ -72,9 +86,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   them for each element: 4,000 updates on 20,000 elements take 0.05 s instead of
   11 s.
 - One call may add at most 100,000 nulls to reach indexes beyond the end of
-  arrays, and the copies `array_update_all` makes are limited to the largest
-  size a document can have. A few hundred bytes of changeset could use hundreds
-  of megabytes.
+  arrays. `jsonb_apply_changeset` and `jsonb_array_update_where_batch` may use at
+  most 512 MB of memory beyond what their arguments take. Before, a changeset of
+  some kilobytes could use many gigabytes, and restart the server where memory is
+  limited.
 - `increment` in `jsonb_apply_changeset` adds exactly, as `numeric` does:
   `0.1 + 0.2` is `0.3`, and a sum beyond `bigint` is stored instead of raising
   `integer overflow`. A sum `numeric` cannot hold raises an error.

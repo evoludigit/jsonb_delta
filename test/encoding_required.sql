@@ -1,8 +1,23 @@
--- Every function must refuse to work in a database that is not UTF-8.
+-- In a database that is not UTF-8, the extension must refuse to be created or
+-- updated, and every function of a version created earlier must refuse to work.
 -- Run in such a database: see "Test databases that are not UTF-8" in
 -- .github/workflows/test.yml.
 
 \set ON_ERROR_STOP on
+
+CREATE FUNCTION pg_temp.expect_refused(command text) RETURNS void LANGUAGE plpgsql AS $$
+BEGIN
+    EXECUTE command;
+    RAISE EXCEPTION 'did not refuse: %', command;
+EXCEPTION WHEN feature_not_supported THEN
+    IF SQLERRM <> 'jsonb_delta requires a database whose encoding is UTF8' THEN
+        RAISE;
+    END IF;
+END $$;
+
+SELECT pg_temp.expect_refused('CREATE EXTENSION jsonb_delta');
+CREATE EXTENSION jsonb_delta VERSION '0.4.1';
+SELECT pg_temp.expect_refused('ALTER EXTENSION jsonb_delta UPDATE');
 
 DO $$
 DECLARE
@@ -42,15 +57,8 @@ BEGIN
     END IF;
 
     FOREACH call IN ARRAY calls LOOP
-        BEGIN
-            EXECUTE 'SELECT count(*) FROM (SELECT ' || call || ' AS r OFFSET 0) s WHERE r IS NOT NULL';
-        EXCEPTION WHEN feature_not_supported THEN
-            IF SQLERRM <> 'jsonb_delta requires a database whose encoding is UTF8' THEN
-                RAISE;
-            END IF;
-            CONTINUE;
-        END;
-        RAISE EXCEPTION 'did not refuse: %', call;
+        PERFORM pg_temp.expect_refused(
+            'SELECT count(*) FROM (SELECT ' || call || ' AS r OFFSET 0) s WHERE r IS NOT NULL');
     END LOOP;
 END $$;
 

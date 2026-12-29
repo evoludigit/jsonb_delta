@@ -4,7 +4,7 @@ use pgrx::prelude::*;
 
 use super::builder::Builder;
 use super::datum::RawJsonb;
-use super::value::{Object, Value};
+use super::value::{check_stack_depth, Object, Value};
 use crate::depth::{excerpt, validate_path_length, MAX_JSONB_DEPTH};
 
 /// Merge the top-level keys of `source` into `target`, as `||` does.
@@ -83,6 +83,7 @@ fn push_merged_at_path<'a>(
     depth: usize,
     source: Object<'a>,
 ) {
+    check_stack_depth();
     let key = path[depth].as_bytes();
     let is_last = depth + 1 == path.len();
 
@@ -163,6 +164,7 @@ fn jsonb_deep_merge(target: RawJsonb, source: RawJsonb) -> RawJsonb {
 }
 
 fn push_deep_merged<'a>(out: &mut Builder<'a>, target: Object<'a>, source: Object<'a>) {
+    check_stack_depth();
     out.begin_object();
     for (key, value) in target.iter() {
         out.key(key);
@@ -186,6 +188,7 @@ fn push_deep_merged<'a>(out: &mut Builder<'a>, target: Object<'a>, source: Objec
 /// Whether `value` nests at most `levels` deep, as [`crate::validate_depth`] counts:
 /// a scalar or an empty container is no level.
 fn is_within_depth(value: Value, levels: usize) -> bool {
+    check_stack_depth();
     let fits = |child: Value| levels > 0 && is_within_depth(child, levels - 1);
     match (value.as_object(), value.as_array()) {
         (Some(object), _) => object.iter().all(|(_, child)| fits(child)),

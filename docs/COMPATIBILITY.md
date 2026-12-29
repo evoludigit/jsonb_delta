@@ -6,7 +6,7 @@
 
 ## Database Encoding
 
-The database must use UTF-8: in any other, every function raises an error. `SHOW server_encoding;`
+The database must use UTF-8: in any other, `CREATE EXTENSION` and every function raise an error. `SHOW server_encoding;`
 tells which encoding a database uses. It is chosen when the database is created, and is `SQL_ASCII`
 in some clusters created with the `C` locale. To change it, dump the database and restore it into one
 created with `ENCODING 'UTF8'`.

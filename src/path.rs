@@ -39,7 +39,7 @@ pub enum PathSegment {
 /// - A bracket is not closed or not opened (e.g., `a[1`, `a]`)
 /// - It starts or ends with a dot, or a dot precedes a bracket (e.g., `a.[0]`)
 /// - A key follows an index without a dot (e.g., `a[0]b`)
-/// - It has more than 1000 segments
+/// - It has more than 200 segments
 ///
 /// # Examples
 /// ```
@@ -182,7 +182,7 @@ pub fn navigate_path<'a>(json: &'a Value, path: &[PathSegment]) -> Option<&'a Va
 ///
 /// Returns `Err` if `idx` exceeds [`MAX_JSONB_ARRAY_SIZE`], or if the call has
 /// used up its `allowance` for padding.
-pub(crate) fn ensure_array_capacity(
+fn ensure_array_capacity(
     arr: &mut Vec<Value>,
     idx: usize,
     allowance: &mut Allowance,
@@ -203,11 +203,7 @@ pub(crate) fn ensure_array_capacity(
 /// # Errors
 ///
 /// Returns an error if the path is empty or too long, if an index is too large, or if
-/// reaching the path would pad arrays with too many nulls.
-///
-/// # Panics
-///
-/// Panics if internal unwrap operations fail after successful type checks (should not happen in normal operation).
+/// reaching the path would pad arrays with too many nulls or use too much memory.
 ///
 /// # Examples
 /// ```
@@ -236,53 +232,39 @@ pub(crate) fn set_path_within(
     }
     validate_path_length(path.len())?;
 
-    // Navigate to the parent of the final segment
-    let parent_path = &path[..path.len() - 1];
-    let final_segment = &path[path.len() - 1];
+    *create_path(json, path, allowance)? = value;
+    Ok(())
+}
 
-    let mut current = json;
-    for segment in parent_path {
+/// The value at `path`, which becomes null if there is none. What is missing on the
+/// way is created, and a container of the wrong type is replaced.
+pub(crate) fn create_path<'a>(
+    mut current: &'a mut Value,
+    path: &[PathSegment],
+    allowance: &mut Allowance,
+) -> Result<&'a mut Value, String> {
+    for segment in path {
         match segment {
             PathSegment::Key(key) => {
                 if !current.is_object() {
+                    allowance.reserve_container()?;
                     *current = Value::Object(serde_json::Map::new());
                 }
-                let obj = current.as_object_mut().unwrap();
-                current = obj
-                    .entry(key.clone())
-                    .or_insert(Value::Object(serde_json::Map::new()));
+                let object = current.as_object_mut().expect("is an object");
+                current = object.entry(key.clone()).or_insert(Value::Null);
             }
-            PathSegment::Index(idx) => {
+            PathSegment::Index(index) => {
                 if !current.is_array() {
+                    allowance.reserve_container()?;
                     *current = Value::Array(Vec::new());
                 }
-                let arr = current.as_array_mut().unwrap();
-                ensure_array_capacity(arr, *idx, allowance)?;
-                current = &mut arr[*idx];
+                let array = current.as_array_mut().expect("is an array");
+                ensure_array_capacity(array, *index, allowance)?;
+                current = &mut array[*index];
             }
         }
     }
-
-    // Set the final value
-    match final_segment {
-        PathSegment::Key(key) => {
-            if !current.is_object() {
-                *current = Value::Object(serde_json::Map::new());
-            }
-            let obj = current.as_object_mut().unwrap();
-            obj.insert(key.clone(), value);
-        }
-        PathSegment::Index(idx) => {
-            if !current.is_array() {
-                *current = Value::Array(Vec::new());
-            }
-            let arr = current.as_array_mut().unwrap();
-            ensure_array_capacity(arr, *idx, allowance)?;
-            arr[*idx] = value;
-        }
-    }
-
-    Ok(())
+    Ok(current)
 }
 
 #[cfg(test)]
@@ -383,10 +365,10 @@ mod tests {
     #[test]
     fn test_path_length_is_limited() {
         let path = |n: usize| vec!["a"; n].join(".");
-        assert_eq!(parse_path(&path(1000)).unwrap().len(), 1000);
-        assert!(parse_path(&path(1001)).is_err());
+        assert_eq!(parse_path(&path(200)).unwrap().len(), 200);
+        assert!(parse_path(&path(201)).is_err());
 
-        let long = vec![PathSegment::Key("a".into()); 1001];
+        let long = vec![PathSegment::Key("a".into()); 201];
         assert!(set_path(&mut json!({}), &long[1..], json!(1)).is_ok());
         assert!(set_path(&mut json!({}), &long, json!(1)).is_err());
     }

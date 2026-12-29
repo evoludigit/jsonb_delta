@@ -153,7 +153,7 @@ jobs:
             found && /^## \[/ { exit }
             found { print }
           ' CHANGELOG.md > release-notes.md
-          test -s release-notes.md || { echo "The CHANGELOG.md section for $version is empty." >&2; exit 1; }
+          grep -q '[^[:space:]]' release-notes.md || { echo "The CHANGELOG.md section for $version is empty." >&2; exit 1; }
           echo '----- release notes -----'
           cat release-notes.md
 

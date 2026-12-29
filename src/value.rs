@@ -132,32 +132,25 @@ pub fn compare_values(a: &Value, b: &Value) -> std::cmp::Ordering {
 /// If both are objects, recursively merge their keys.
 /// Otherwise, source value replaces target value.
 #[must_use]
-pub fn deep_merge_recursive(target: Value, source: Value) -> Value {
-    match (target, source) {
-        (Value::Object(mut target_obj), Value::Object(source_obj)) => {
-            use serde_json::map::Entry;
-            for (key, source_value) in source_obj {
-                match target_obj.entry(key) {
-                    Entry::Occupied(mut e) => {
-                        let target_value = e.get_mut();
-                        if target_value.is_object() && source_value.is_object() {
-                            // Recursively merge, taking ownership to avoid clone
-                            *target_value =
-                                deep_merge_recursive(std::mem::take(target_value), source_value);
-                        } else {
-                            // Replace with source
-                            *target_value = source_value;
-                        }
-                    }
-                    Entry::Vacant(e) => {
-                        e.insert(source_value);
-                    }
-                }
+pub fn deep_merge_recursive(mut target: Value, source: Value) -> Value {
+    merge_into(&mut target, source);
+    target
+}
+
+/// Merges in place, which keeps the stack frame of each level small.
+fn merge_into(target: &mut Value, source: Value) {
+    if !(target.is_object() && source.is_object()) {
+        *target = source;
+        return;
+    }
+    if let (Value::Object(target), Value::Object(source)) = (target, source) {
+        for (key, value) in source {
+            if let Some(existing) = target.get_mut(&key) {
+                merge_into(existing, value);
+            } else {
+                target.insert(key, value);
             }
-            Value::Object(target_obj)
         }
-        // If not both objects, source wins (replaces target)
-        (_, source) => source,
     }
 }
 

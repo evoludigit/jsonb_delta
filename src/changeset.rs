@@ -9,10 +9,11 @@
 use serde_json::{Map, Value};
 
 use crate::depth::{
-    excerpt, min_stored_size, validate_depth, validate_path_length, Allowance, MAX_JSONB_DEPTH,
+    excerpt, heap_size, validate_depth, validate_path_length, Allowance, MAX_JSONB_DEPTH,
+    MEMBER_SIZE,
 };
 use crate::number::{add_numbers, values_equal};
-use crate::path::{ensure_array_capacity, parse_path, set_path_within, PathSegment};
+use crate::path::{create_path, parse_path, set_path_within, PathSegment};
 use crate::value::{
     deep_merge_recursive, find_element_by_match, find_insertion_point, is_ascending,
     validate_match_key, value_type_name,
@@ -113,7 +114,7 @@ fn apply_set(
     i: usize,
     allowance: &mut Allowance,
 ) -> Result<(), String> {
-    let segments = resolve_path(op, i)?;
+    let segments = require_path(op, i)?;
     let value = require_value(op, i)?;
     validate_depth(value, MAX_JSONB_DEPTH)?;
     if segments.is_empty() {
@@ -176,7 +177,7 @@ fn apply_merge(
 }
 
 fn apply_remove(doc: &mut Value, op: &Map<String, Value>, i: usize) -> Result<(), String> {
-    let segments = resolve_path(op, i)?;
+    let segments = require_path(op, i)?;
     let Some((last, parent_segs)) = segments.split_last() else {
         return Err(format!(
             "changeset op #{i} (remove) requires a non-empty path"
@@ -209,7 +210,7 @@ fn apply_increment(
     i: usize,
     allowance: &mut Allowance,
 ) -> Result<(), String> {
-    let segments = resolve_path(op, i)?;
+    let segments = require_path(op, i)?;
     let Some(by) = op.get("by") else {
         return Err(format!(
             "changeset op #{i} (increment) requires a \"by\" field"
@@ -241,7 +242,7 @@ fn apply_increment(
 }
 
 fn apply_array_replace(doc: &mut Value, op: &Map<String, Value>, i: usize) -> Result<(), String> {
-    let segments = resolve_path(op, i)?;
+    let segments = require_path(op, i)?;
     let match_key = require_match_key(op, i)?;
     let match_value = require_match_value(op, i)?;
     let value = require_value(op, i)?;
@@ -265,7 +266,7 @@ fn apply_array_upsert(
     i: usize,
     allowance: &mut Allowance,
 ) -> Result<(), String> {
-    let segments = resolve_path(op, i)?;
+    let segments = require_path(op, i)?;
     let match_key = require_match_key(op, i)?;
     let match_value = require_match_value(op, i)?;
     let value = require_value(op, i)?;
@@ -311,7 +312,7 @@ fn apply_array_update(
     scope: MatchScope,
     allowance: &mut Allowance,
 ) -> Result<(), String> {
-    let segments = resolve_path(op, i)?;
+    let segments = require_path(op, i)?;
     let match_key = require_match_key(op, i)?;
     let match_value = require_match_value(op, i)?;
     let value = require_value(op, i)?;
@@ -338,18 +339,21 @@ fn apply_array_update(
             }
         }
         MatchScope::All => {
-            let copy_size = min_stored_size(value);
             for elem in items.iter_mut() {
                 if elem
                     .get(match_key)
                     .is_some_and(|v| values_equal(v, match_value))
                 {
-                    allowance.copy(copy_size).ok_or_else(|| {
-                        format!(
-                            "changeset op #{i} (array_update_all): copies of \"value\" exceed the maximum jsonb size"
-                        )
-                    })?;
-                    merge_into_element(elem, updates);
+                    for (key, new) in updates {
+                        let size = |value: &Value| MEMBER_SIZE + key.len() + heap_size(value);
+                        allowance
+                            .reserve(size(new))
+                            .map_err(|e| format!("changeset op #{i} (array_update_all): {e}"))?;
+                        let object = elem.as_object_mut().expect("has a key");
+                        if let Some(old) = object.insert(key.clone(), new.clone()) {
+                            allowance.release(size(&old));
+                        }
+                    }
                 }
             }
         }
@@ -394,7 +398,7 @@ fn insert_element(
 }
 
 fn apply_array_delete(doc: &mut Value, op: &Map<String, Value>, i: usize) -> Result<(), String> {
-    let segments = resolve_path(op, i)?;
+    let segments = require_path(op, i)?;
     let match_key = require_match_key(op, i)?;
     let match_value = require_match_value(op, i)?;
 
@@ -416,7 +420,7 @@ fn apply_array_insert(
     i: usize,
     allowance: &mut Allowance,
 ) -> Result<(), String> {
-    let segments = resolve_path(op, i)?;
+    let segments = require_path(op, i)?;
     let value = require_value(op, i)?;
     validate_depth(value, MAX_JSONB_DEPTH)?;
     let element = value.clone();
@@ -460,6 +464,17 @@ fn require_match_value(op: &Map<String, Value>, i: usize) -> Result<&Value, Stri
         .ok_or_else(|| format!("changeset op #{i} is missing required field \"match_value\""))
 }
 
+/// The path of an operation that must have one. Without this, a misspelled field would
+/// make the operation apply to the whole document.
+fn require_path(op: &Map<String, Value>, i: usize) -> Result<Vec<PathSegment>, String> {
+    if op.get("path").is_none_or(Value::is_null) {
+        return Err(format!(
+            "changeset op #{i} is missing required field \"path\""
+        ));
+    }
+    resolve_path(op, i)
+}
+
 /// Resolve an op's `"path"` (string dot-notation or array of segments) to path segments.
 /// Absent / empty path means "root" (empty segment list).
 fn resolve_path(op: &Map<String, Value>, i: usize) -> Result<Vec<PathSegment>, String> {
@@ -494,38 +509,14 @@ fn resolve_path(op: &Map<String, Value>, i: usize) -> Result<Vec<PathSegment>, S
     Ok(segments)
 }
 
-/// Navigate to the node at `segments`, creating intermediate objects/arrays as needed.
-/// Returns a mutable reference to the final node.
+/// [`create_path`] for operation number `i`.
 fn navigate_create_mut<'a>(
-    mut current: &'a mut Value,
+    doc: &'a mut Value,
     segments: &[PathSegment],
     i: usize,
     allowance: &mut Allowance,
 ) -> Result<&'a mut Value, String> {
-    for segment in segments {
-        match segment {
-            PathSegment::Key(key) => {
-                if !current.is_object() {
-                    *current = Value::Object(Map::new());
-                }
-                current = current
-                    .as_object_mut()
-                    .unwrap()
-                    .entry(key.clone())
-                    .or_insert(Value::Null);
-            }
-            PathSegment::Index(idx) => {
-                if !current.is_array() {
-                    *current = Value::Array(Vec::new());
-                }
-                let arr = current.as_array_mut().unwrap();
-                ensure_array_capacity(arr, *idx, allowance)
-                    .map_err(|e| format!("changeset op #{i}: {e}"))?;
-                current = &mut arr[*idx];
-            }
-        }
-    }
-    Ok(current)
+    create_path(doc, segments, allowance).map_err(|e| format!("changeset op #{i}: {e}"))
 }
 
 /// Navigate to an EXISTING node at `segments` without creating anything.
@@ -609,6 +600,60 @@ mod unit_tests {
             out,
             json!({"posts":[{"id":9,"c":9},{"id":7,"c":7},{"id":5,"c":5}]})
         );
+    }
+
+    /// PostgreSQL guarantees 512 kB beyond the point where it checks the stack, and
+    /// nothing here can check it. An overflow aborts the test run.
+    #[test]
+    fn the_deepest_changeset_fits_the_stack_reserve() {
+        let nested = |levels| (0..levels).fold(json!(1), |inner, _| json!({ "a": inner }));
+        let mut path = vec!["b"];
+        path.extend(["a"; crate::depth::MAX_PATH_SEGMENTS - 2]);
+        // Frames are several times larger without optimization.
+        let reserve = if cfg!(debug_assertions) { 512 } else { 128 };
+        std::thread::Builder::new()
+            .stack_size(reserve * 1024)
+            .spawn(move || {
+                let deepest = nested(crate::depth::MAX_JSONB_DEPTH);
+                let member = nested(crate::depth::MAX_JSONB_DEPTH - 1);
+                let ops = json!([
+                    {"op":"deep_merge","path":[],"value":deepest},
+                    {"op":"set","path":path,"value":deepest},
+                    {"op":"array_insert","path":["p"],"value":{"v":member}},
+                    {"op":"array_update_all","path":["p"],"match_key":"v","match_value":member,"value":{"w":1}},
+                ]);
+                drop(run(nested(crate::depth::MAX_JSONB_DEPTH), ops));
+            })
+            .expect("thread starts")
+            .join()
+            .expect("no panic");
+    }
+
+    /// A misspelled field must not make the operation apply to the whole document.
+    #[test]
+    fn a_missing_path_is_refused() {
+        for path in [json!({}), json!({ "path": null }), json!({ "pth": "a" })] {
+            for op in [
+                "set",
+                "remove",
+                "increment",
+                "array_update",
+                "array_update_all",
+                "array_replace",
+                "array_upsert",
+                "array_delete",
+                "array_insert",
+            ] {
+                let mut op = json!({"op":op,"value":{},"by":1,"match_key":"k","match_value":1});
+                op.as_object_mut()
+                    .unwrap()
+                    .extend(path.as_object().unwrap().clone());
+                assert_eq!(
+                    try_run(json!({"keep":1}), &json!([op])),
+                    Err("changeset op #0 is missing required field \"path\"".into())
+                );
+            }
+        }
     }
 
     #[test]
@@ -791,6 +836,6 @@ mod unit_tests {
                 .unwrap(),
         )
         .unwrap_err();
-        assert!(err.contains("more than 1000 segments"), "{err}");
+        assert!(err.contains("more than 200 segments"), "{err}");
     }
 }

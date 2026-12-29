@@ -5,7 +5,7 @@ use pgrx::prelude::*;
 use super::array::{matching_object, rebuild_array};
 use super::builder::Builder;
 use super::datum::RawJsonb;
-use super::value::Value;
+use super::value::{check_stack_depth, Value};
 use crate::depth::{excerpt, validate_array_index, Allowance, MAX_JSONB_ARRAY_SIZE};
 use crate::path::{parse_path, PathSegment};
 use crate::value::validate_match_key;
@@ -114,6 +114,7 @@ fn push_with_value_set<'a>(
     value: Value<'a>,
     allowance: &mut Allowance,
 ) -> Result<(), String> {
+    check_stack_depth();
     let Some((segment, rest)) = path.split_first() else {
         out.value(value);
         return Ok(());

@@ -96,8 +96,6 @@ jobs:
             README.md
             TESTING.md
             docs/**/*.md
-            !docs/archive/**
-            !docs/implementation/**
 
       # Websites are checked weekly: they fail for reasons unrelated to a change.
       - name: Check links between files

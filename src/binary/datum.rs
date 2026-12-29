@@ -24,6 +24,14 @@ fn require_utf8() {
     }
 }
 
+// Creating the extension fails where its functions would, rather than succeeding and
+// leaving the first call to fail. The upgrade script does the same.
+extension_sql!(
+    "SELECT jsonb_merge_shallow('{}', '{}');",
+    name = "require_utf8",
+    finalize,
+);
+
 impl RawJsonb {
     pub const fn as_ptr(&self) -> *mut pg_sys::Jsonb {
         self.0
@@ -50,6 +58,28 @@ impl RawJsonb {
         // always allocates, so the copy shares no memory with it.
         let copy = unsafe { pg_sys::pg_detoast_datum_copy(datum.cast_mut_ptr()) };
         Self(copy.cast())
+    }
+}
+
+/// Memory for work whose only result is a document.
+pub struct Scratch(PgMemoryContexts);
+
+impl Scratch {
+    pub fn new() -> Self {
+        Self(PgMemoryContexts::new("jsonb_delta scratch"))
+    }
+
+    /// Call `work` and copy the document it returns to the current memory context.
+    /// Everything else it allocated is freed, so `work` must not keep any of it.
+    pub fn run(&mut self, work: impl FnOnce() -> Option<RawJsonb>) -> Option<RawJsonb> {
+        // SAFETY: the context is this one's own. `work` keeps nothing it allocated.
+        let result = unsafe { self.0.switch_to(|_| work()) };
+        // SAFETY: a `RawJsonb` points to a complete document.
+        let copy =
+            result.map(|made| unsafe { RawJsonb::copied_from(pg_sys::Datum::from(made.as_ptr())) });
+        // SAFETY: the result has been copied, and nothing else is left in use.
+        unsafe { self.0.reset() };
+        copy
     }
 }
 

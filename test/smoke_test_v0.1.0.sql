@@ -14,10 +14,10 @@
 \echo ''
 
 -- -----------------------------------------------------------------------------
--- Phase 1: Smart Patch Functions
+-- Smart Patch Functions
 -- -----------------------------------------------------------------------------
 
-\echo '--- Phase 1: Smart Patch Functions ---'
+\echo '--- Smart Patch Functions ---'
 \echo ''
 
 \echo 'Test 1.1: jsonb_smart_patch_scalar merges two objects'
@@ -45,10 +45,10 @@ SELECT jsonb_smart_patch_array(
 \echo ''
 
 -- -----------------------------------------------------------------------------
--- Phase 2: Array CRUD Operations
+-- Array CRUD Operations
 -- -----------------------------------------------------------------------------
 
-\echo '--- Phase 2: Array CRUD Operations ---'
+\echo '--- Array CRUD Operations ---'
 \echo ''
 
 \echo 'Test 2.1: jsonb_array_delete_where removes element by id'
@@ -80,10 +80,10 @@ SELECT jsonb_array_insert_where(
 \echo ''
 
 -- -----------------------------------------------------------------------------
--- Phase 3: Deep Operations
+-- Deep Operations
 -- -----------------------------------------------------------------------------
 
-\echo '--- Phase 3: Deep Operations ---'
+\echo '--- Deep Operations ---'
 \echo ''
 
 \echo 'Test 3.1: jsonb_deep_merge preserves nested fields'
@@ -101,10 +101,10 @@ SELECT jsonb_deep_merge(
 \echo ''
 
 -- -----------------------------------------------------------------------------
--- Phase 4: Helper Functions
+-- Helper Functions
 -- -----------------------------------------------------------------------------
 
-\echo '--- Phase 4: Helper Functions ---'
+\echo '--- Helper Functions ---'
 \echo ''
 
 \echo 'Test 4.1: jsonb_extract_id extracts id (default key)'
@@ -137,10 +137,10 @@ SELECT jsonb_array_contains_id(
 \echo ''
 
 -- -----------------------------------------------------------------------------
--- Phase 5: v0.2.0 Batch Operations
+-- v0.2.0 Batch Operations
 -- -----------------------------------------------------------------------------
 
-\echo '--- Phase 5: Batch Operations (v0.2.0) ---'
+\echo '--- Batch Operations (v0.2.0) ---'
 \echo ''
 
 \echo 'Test 5.1: jsonb_array_update_where updates single element'

@@ -180,8 +180,12 @@ SELECT jsonb_array_insert_where('{"items": [{"id": 1}]}', 'items', '{"id": 2}', 
 -- Result: {"items": [{"id": 1}, {"id": 2}]}
 ```
 
-It does not sort the array: in one that is not sorted, the position is unspecified. It does not look for an element
-with the same id either; see `array_upsert` in [jsonb_apply_changeset](#jsonb_apply_changeset).
+It does not sort the array: in one that is not sorted, the position is unspecified. The order is: elements without
+the key, `null`, `false`, `true`, numbers by value, then strings by their UTF-8 bytes, as `ORDER BY ... COLLATE "C"`
+sorts them. `'DESC'` reverses it, except that elements without the key stay first. A new element without the key goes at
+the end.
+
+It does not look for an element with the same id; see `array_upsert` in [jsonb_apply_changeset](#jsonb_apply_changeset).
 
 ---
 
@@ -465,13 +469,14 @@ Beyond these, a function raises an error.
 
 | Limit | Applies to |
 |---|---|
-| 1,000 segments in a path, whether `text` or array | Every path |
+| 200 segments in a path, whether `text` or array | Every path |
 | 256 bytes in a key of a path | Paths given as `text` |
 | Array index below 100,000 | Every path |
 | 100,000 `null`s added in one call to reach indexes beyond the end of arrays | Every path |
-| 1,000 levels of nesting | The document and operations of `jsonb_apply_changeset`, and the `source` of `jsonb_deep_merge` |
+| 200 levels of nesting | The document and operations of `jsonb_apply_changeset`, and the `source` of `jsonb_deep_merge` |
 | 10,000 operations | `jsonb_apply_changeset` |
-| 256 MB for all the copies that `array_update_all` makes of its `value` | `jsonb_apply_changeset` |
+| 512 MB of memory beyond what the arguments take: for copies of a value into several elements, containers created along paths, and numbers written out in full | `jsonb_apply_changeset` and, for the copies, `jsonb_array_update_where_batch` |
 
 The other functions copy what they do not change without descending into it, and accept any document PostgreSQL can
-store. All functions that walk a document can be stopped by `statement_timeout` and `pg_cancel_backend`.
+store. All functions that walk a document can be stopped by `statement_timeout` and `pg_cancel_backend`. While PostgreSQL copies
+one large nested value, the stop waits for the end of that copy, as it does with `||` and `jsonb_set`.
