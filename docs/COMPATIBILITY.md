@@ -33,10 +33,10 @@ release tarball. Other documents link here and don't restate it.
 
 ## Database Encoding
 
-UTF-8 is recommended. In databases with another encoding, document keys and values may contain
-any character of that encoding, but `text` arguments (paths, match keys, sort keys) must be ASCII;
-other characters raise an error. In `jsonb_apply_changeset` these are part of the `jsonb`
-changeset, so they have no such limit.
+The database must use UTF-8: in any other, every function raises an error. `SHOW server_encoding;`
+tells which encoding a database uses. It is chosen when the database is created, and is `SQL_ASCII`
+in some clusters created with the `C` locale. To change it, dump the database and restore it into one
+created with `ENCODING 'UTF8'`.
 
 ## Consumer Compatibility
 

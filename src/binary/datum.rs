@@ -10,6 +10,20 @@ use pgrx::PgMemoryContexts;
 /// call of the SQL function ends.
 pub struct RawJsonb(*mut pg_sys::Jsonb);
 
+/// Raise an error unless the database uses UTF-8, which the text in every document
+/// is taken to be. Without this, the functions could store text that is not valid.
+fn require_utf8() {
+    // SAFETY: reads a setting that is fixed for the connection.
+    let encoding = unsafe { pg_sys::GetDatabaseEncoding() };
+    if u32::try_from(encoding) != Ok(pg_sys::pg_enc::PG_UTF8) {
+        ereport!(
+            ERROR,
+            PgSqlErrorCode::ERRCODE_FEATURE_NOT_SUPPORTED,
+            "jsonb_delta requires a database whose encoding is UTF8"
+        );
+    }
+}
+
 impl RawJsonb {
     pub const fn as_ptr(&self) -> *mut pg_sys::Jsonb {
         self.0
@@ -31,6 +45,7 @@ impl RawJsonb {
     ///
     /// `datum` must be a `jsonb` that is not null.
     unsafe fn copied_from(datum: pg_sys::Datum) -> Self {
+        require_utf8();
         // SAFETY: the caller vouches for `datum`. Unlike `pg_detoast_datum`, this
         // always allocates, so the copy shares no memory with it.
         let copy = unsafe { pg_sys::pg_detoast_datum_copy(datum.cast_mut_ptr()) };
@@ -53,6 +68,7 @@ impl FromDatum for RawJsonb {
         if is_null {
             return None;
         }
+        require_utf8();
         // SAFETY: the caller vouches for `datum`. Not `pg_detoast_datum_packed`:
         // that may leave a header of 1 byte, and `Jsonb` has one of 4.
         let detoasted = unsafe { pg_sys::pg_detoast_datum(datum.cast_mut_ptr()) };
@@ -122,47 +138,6 @@ unsafe impl<'fcx> pgrx::callconv::ArgAbi<'fcx> for RawJsonb {
 
 // SAFETY: as above.
 unsafe impl pgrx::callconv::BoxRet for RawJsonb {
-    unsafe fn box_into<'fcx>(
-        self,
-        fcinfo: &mut pgrx::callconv::FcInfo<'fcx>,
-    ) -> pgrx::datum::Datum<'fcx> {
-        match self.into_datum() {
-            // SAFETY: `datum` was made for the declared type just now.
-            Some(datum) => unsafe { fcinfo.return_raw_datum(datum) },
-            None => fcinfo.return_null(),
-        }
-    }
-}
-
-/// A `text` result whose bytes are already in the database encoding.
-///
-/// Returning a Rust `String` would store its UTF-8 bytes as they are, which is
-/// wrong in a database with another encoding.
-pub struct ServerText(*mut pg_sys::text);
-
-impl ServerText {
-    /// Copy `bytes`, which must be valid in the database encoding, into a `text`.
-    pub fn new(bytes: &[u8]) -> Self {
-        let len = i32::try_from(bytes.len()).unwrap_or_else(|_| error!("text is too long"));
-        // SAFETY: `bytes` is a live slice of `len` bytes, and is copied.
-        Self(unsafe { pg_sys::cstring_to_text_with_len(bytes.as_ptr().cast(), len) })
-    }
-}
-
-impl IntoDatum for ServerText {
-    fn into_datum(self) -> Option<pg_sys::Datum> {
-        Some(pg_sys::Datum::from(self.0))
-    }
-
-    fn type_oid() -> pg_sys::Oid {
-        pg_sys::TEXTOID
-    }
-}
-
-impl_sql_translatable!(ServerText, "TEXT");
-
-// SAFETY: the datum handed over is the `text` built in `new`, as declared to SQL.
-unsafe impl pgrx::callconv::BoxRet for ServerText {
     unsafe fn box_into<'fcx>(
         self,
         fcinfo: &mut pgrx::callconv::FcInfo<'fcx>,

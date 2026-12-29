@@ -24,7 +24,7 @@ pub enum Kind<'a> {
     Null,
     Bool(bool),
     Number(Number<'a>),
-    /// Text in the encoding of the database.
+    /// UTF-8 text; see [`as_utf8`].
     String(&'a [u8]),
     Array(Array<'a>),
     Object(Object<'a>),
@@ -62,7 +62,7 @@ impl<'a> Value<'a> {
         new
     }
 
-    /// `text` must be in the encoding of the database.
+    /// `text` must be UTF-8.
     #[inline]
     pub fn string(text: &'a [u8]) -> Self {
         let mut new = Self::new(pg_sys::jbvType::jbvString);
@@ -347,4 +347,9 @@ impl RawJsonb {
             )
         })
     }
+}
+
+/// Text from a document as a string. The database is UTF-8, so it always is one.
+pub fn as_utf8(text: &[u8]) -> &str {
+    std::str::from_utf8(text).unwrap_or_else(|e| error!("invalid UTF-8 in jsonb string: {}", e))
 }

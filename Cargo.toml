@@ -20,7 +20,7 @@ serde = { version = "1.0", features = ["derive"] }
 serde_json = { version = "1.0", features = ["arbitrary_precision"] }
 
 [lints.rust]
-# Allowed only in the four files that src/binary/mod.rs names.
+# Allowed only in the three files that src/binary/mod.rs names.
 unsafe_code = "deny"
 
 [lints.clippy]

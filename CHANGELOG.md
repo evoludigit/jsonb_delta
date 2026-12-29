@@ -17,9 +17,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   turned into `null`, and trailing zeros were dropped (`1.50` became `1.5`).
   **Documents already written through this function keep the altered values**;
   recompute them from their source tables.
-- In databases that do not use UTF-8, `jsonb_apply_changeset` and
-  `jsonb_extract_id` no longer replace non-ASCII characters with `U+FFFD`. Text
-  that cannot be converted raises an error (#52).
 - `jsonb_array_update_where_batch` refuses a scalar `updates_array` instead of
   returning the document unchanged.
 - `statement_timeout` and `pg_cancel_backend` now stop every function that walks
@@ -35,6 +32,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- **The database must use UTF-8.** In any other, every function raises an error.
+  Before, `jsonb_apply_changeset` and `jsonb_extract_id` replaced non-ASCII
+  characters with `U+FFFD` there (#52), and non-ASCII `text` arguments were
+  refused. See [Database Encoding](docs/COMPATIBILITY.md#database-encoding) to
+  convert a database.
 - Malformed paths raise an error (#29). `a[1`, `a.`, `.a`, `a.[0]`, `a[0]b` and
   `a[+1]` were accepted and read as `a[1]`, `a`, `a`, `a[0]`, `a[0].b` and `a[1]`.
 - A NULL element in the `path` array of `jsonb_merge_at_path` or

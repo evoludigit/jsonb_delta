@@ -96,7 +96,7 @@ expensive.
 
 **Mitigations**:
 - ✅ Rust memory safety (compile-time guarantees)
-- ✅ `unsafe` confined to four files, listed in `src/binary/mod.rs`; the compiler forbids it in the exported functions
+- ✅ `unsafe` confined to three files, listed in `src/binary/mod.rs`; the compiler forbids it in the exported functions
 - ✅ Test suite runs on servers built with assertions and memory-context checks
 
 **Residual Risk**: **LOW**
@@ -170,7 +170,8 @@ REVOKE ALL ON TABLE source_table FROM app_user;
 - ✅ Comprehensive test suite (654 LOC SQL tests)
 
 **Known issue in 0.4.1 and earlier**: `jsonb_apply_changeset` can alter large or high-precision
-numbers, and non-ASCII text in databases that do not use UTF-8. It is fixed after 0.4.1. See
+numbers, and non-ASCII text in databases that do not use UTF-8. Later versions keep numbers exact and refuse databases that do not
+use UTF-8. See
 [#52](https://github.com/evoludigit/jsonb_delta/issues/52).
 
 **Testing**:

@@ -3,16 +3,14 @@
 //! Its operations touch any place in any order, each seeing the effect of those
 //! before it, so the document is converted to a `serde_json::Value`, edited and
 //! converted back. What the changeset does not touch comes out as it went in:
-//! numbers are carried as decimal text, and strings are converted between the
-//! encoding of the database and UTF-8.
+//! numbers are carried as decimal text.
 
 use pgrx::prelude::*;
 use serde_json::Value as Json;
 
 use super::builder::Builder;
 use super::datum::RawJsonb;
-use super::encoding::{from_utf8, to_utf8};
-use super::value::{Kind, Value};
+use super::value::{as_utf8, Kind, Value};
 use crate::changeset::{apply_op, MAX_CHANGESET_OPS};
 use crate::depth::{Allowance, MAX_JSONB_DEPTH};
 
@@ -72,14 +70,14 @@ fn to_json(value: Value, depth: usize) -> Json {
             |_| error!("jsonb number has no JSON representation"),
             Json::Number,
         ),
-        Kind::String(text) => Json::String(to_utf8(text).into_owned()),
+        Kind::String(text) => Json::String(as_utf8(text).to_owned()),
         Kind::Array(array) => array
             .iter()
             .map(|element| to_json(element, depth + 1))
             .collect(),
         Kind::Object(object) => object
             .iter()
-            .map(|(key, value)| (to_utf8(key).into_owned(), to_json(value, depth + 1)))
+            .map(|(key, value)| (as_utf8(key).to_owned(), to_json(value, depth + 1)))
             .collect(),
     }
 }
@@ -93,7 +91,7 @@ fn scalar_from_json(json: &Json) -> Option<Value<'_>> {
             Value::number(number.as_str())
                 .unwrap_or_else(|| error!("number is out of range for numeric")),
         ),
-        Json::String(text) => Some(Value::string(from_utf8(text))),
+        Json::String(text) => Some(Value::string(text.as_bytes())),
         Json::Array(_) | Json::Object(_) => None,
     }
 }
@@ -104,7 +102,7 @@ fn push_json<'a>(out: &mut Builder<'a>, json: &'a Json) {
         Json::Object(object) => {
             out.begin_object();
             for (key, value) in object {
-                out.key(from_utf8(key));
+                out.key(key.as_bytes());
                 push_json(out, value);
             }
             out.end_object();
