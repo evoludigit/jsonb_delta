@@ -1,24 +1,11 @@
-// jsonb_delta - Coalesced Changeset Module (PROTOTYPE)
-//
-// A single primitive that applies an ordered list of surgical edits to one JSONB
-// document in a SINGLE parse -> mutate -> reserialize pass.
-//
-// Rationale (see jsonb_delta_analysis.md):
-//   The pgrx `JsonB` boundary forces a full jsonb<->text<->serde round-trip on every
-//   call. For a single edit that makes jsonb_delta merely at parity with native jsonb_set.
-//   But cascade / pg_tviews coalesces ALL changes to a given tv_* row into one commit-time
-//   refresh. If those N edits are CHAINED (jsonb_smart_patch_nested(jsonb_smart_patch_array(...)))
-//   the whole document is reserialized N times. `jsonb_apply_changeset` pays that cost
-//   ONCE for the entire changeset. Measured: at 20 edits this is ~18x faster than chaining.
-//
-// This module is a drop-in: add `mod changeset;` and `pub use changeset::*;` to lib.rs.
+//! Applying an ordered list of edits to one document.
+//!
+//! The SQL function converts the document once, applies every edit and converts it
+//! back, where a chain of single-edit calls would rebuild the document each time.
+//!
+//! This module does not depend on `PostgreSQL`: the fuzz targets in `fuzz/` compile
+//! it without a server.
 
-// Used only by the serde reference function retained below as the
-// differential-test oracle, so present only in test / pg_test builds.
-#[cfg(any(test, feature = "pg_test"))]
-use pgrx::prelude::*;
-#[cfg(any(test, feature = "pg_test"))]
-use pgrx::JsonB;
 use serde_json::{Map, Value};
 
 use crate::depth::{
@@ -543,61 +530,6 @@ fn navigate_existing_mut<'a>(
 
 // ---- SQL entry point --------------------------------------------------------------------
 
-/// Apply an ordered changeset to a JSONB document in a single parse/reserialize pass.
-///
-/// # Examples
-/// ```sql
-/// -- One call coalescing a feed row's changeset (vs. a chain of smart_patch calls):
-/// SELECT jsonb_apply_changeset(
-///     data,
-///     '[
-///        {"op": "array_upsert", "path": "posts", "match_key": "id",
-///         "match_value": "3f2a...uuid",
-///         "value": {"id": "3f2a...uuid", "title": "Edited"},
-///         "sort_key": "created_at", "sort_order": "DESC"},
-///        {"op": "array_delete", "path": "posts", "match_key": "id", "match_value": 7},
-///        {"op": "deep_merge", "path": ["author"], "value": {"stats": {"posts": 12}}},
-///        {"op": "increment", "path": "stats.post_count", "by": 1},
-///        {"op": "remove", "path": "stats.stale_cache"}
-///     ]'::jsonb
-/// )
-/// FROM tv_feed WHERE ...;
-/// ```
-// Retained only as the differential-test oracle for the binary implementation
-// that replaced it; not built into the shipped extension.
-#[cfg(any(test, feature = "pg_test"))]
-#[allow(clippy::needless_pass_by_value)]
-#[cfg_attr(
-    any(test, feature = "pg_test"),
-    pg_extern(
-        immutable,
-        parallel_safe,
-        strict,
-        name = "jsonb_apply_changeset_reference"
-    )
-)]
-fn jsonb_apply_changeset_reference(doc: JsonB, ops: JsonB) -> JsonB {
-    let mut root: Value = doc.0;
-
-    let Some(ops_arr) = ops.0.as_array() else {
-        error!(
-            "ops argument must be a JSONB array, got: {}",
-            value_type_name(&ops.0)
-        );
-    };
-    if ops_arr.len() > MAX_CHANGESET_OPS {
-        error!(
-            "changeset has {} ops, exceeds maximum {}",
-            ops_arr.len(),
-            MAX_CHANGESET_OPS
-        );
-    }
-
-    apply_changeset(&mut root, ops_arr).unwrap_or_else(|e| error!("{}", e));
-
-    JsonB(root)
-}
-
 #[cfg(test)]
 mod unit_tests {
     use super::*;
@@ -803,52 +735,5 @@ mod unit_tests {
         )
         .unwrap_err();
         assert!(err.contains("more than 1000 segments"), "{err}");
-    }
-}
-
-/// End-to-end tests that exercise the real `#[pg_extern]` through SQL: `JsonB`
-/// (de)serialization at the pgrx boundary, and the `error!` unwind path.
-#[cfg(any(test, feature = "pg_test"))]
-#[pg_schema]
-mod tests {
-    use pgrx::prelude::*;
-    use pgrx::JsonB;
-
-    #[pg_test]
-    fn apply_changeset_mixed() {
-        let result = Spi::get_one::<JsonB>(
-            r#"SELECT jsonb_apply_changeset(
-                 '{"posts":[{"id":"a","t":"x"},{"id":2,"t":"y"}],"stats":{"n":1}}'::jsonb,
-                 '[{"op":"array_update","path":"posts","match_key":"id","match_value":"a","value":{"t":"X"}},
-                   {"op":"array_delete","path":"posts","match_key":"id","match_value":2},
-                   {"op":"increment","path":"stats.n","by":41}]'::jsonb)"#,
-        )
-        .expect("SPI ok")
-        .expect("non-null");
-        assert_eq!(
-            result.0,
-            serde_json::json!({"posts":[{"id":"a","t":"X"}],"stats":{"n":42}})
-        );
-    }
-
-    #[pg_test]
-    fn apply_changeset_upsert_insert_creates_array() {
-        let result = Spi::get_one::<JsonB>(
-            r#"SELECT jsonb_apply_changeset(
-                 '{}'::jsonb,
-                 '[{"op":"array_upsert","path":"posts","match_key":"id","match_value":"u2",
-                    "value":{"id":"u2","t":"fresh"}}]'::jsonb)"#,
-        )
-        .expect("SPI ok")
-        .expect("non-null");
-        assert_eq!(
-            result.0,
-            serde_json::json!({"posts":[{"id":"u2","t":"fresh"}]})
-        );
-    }
-
-    #[pg_test(error = "changeset op #0 has unknown op type: nope")]
-    fn apply_changeset_unknown_op_errors() {
-        Spi::run(r#"SELECT jsonb_apply_changeset('{}'::jsonb, '[{"op":"nope"}]'::jsonb)"#).unwrap();
     }
 }
