@@ -236,7 +236,7 @@ scripts/fuzz.sh              # every target, 60 seconds each
 scripts/fuzz.sh 600 path     # one target, 10 minutes
 ```
 
-The code in `src/binary.rs` runs only inside a server, so a test compares it with the reference
+The code in `src/binary/` runs only inside a server, so a test compares it with the reference
 implementations on random documents instead. A failure names the case; more cases, or other ones:
 
 ```bash

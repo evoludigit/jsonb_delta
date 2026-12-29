@@ -727,9 +727,7 @@ mod tests {
     /// Nested field update inside the first matched array element: the common
     /// key-terminated paths, plus the trailing-index no-op quirk, first-match,
     /// intermediate creation, destructive type replacement, and no-match.
-    // Reason: a table-driven differential test; its length is the case table, not
-    // branching complexity, and it reads better as one list than split apart.
-    #[allow(clippy::too_many_lines)]
+    #[allow(clippy::too_many_lines, reason = "the length is that of the table")]
     #[pg_test]
     fn array_update_where_path_matches_serde() {
         // (target, array_key, match_key, match_value, update_path, update_value)
@@ -992,7 +990,8 @@ mod tests {
         assert_eq!(elements.len(), docs.len());
         for (element, expected) in elements.into_iter().zip(docs) {
             let datum = element.into_datum().expect("jsonb is never null here");
-            // Reason: `datum` is the `jsonb` Datum `RawJsonb` just produced.
+            // SAFETY: `datum` is the `jsonb` that `RawJsonb` just produced.
+            #[allow(unsafe_code, reason = "from_datum is the only way to read it")]
             let read = unsafe { pgrx::JsonB::from_datum(datum, false) }.expect("not null");
             let want: serde_json::Value = serde_json::from_str(expected).expect("valid json");
             assert_eq!(read.0, want);
@@ -1256,5 +1255,68 @@ mod tests {
     #[pg_test(error = "changeset op #0 has unknown op type: nope")]
     fn apply_changeset_unknown_op_errors() {
         Spi::run(r#"SELECT jsonb_apply_changeset('{}'::jsonb, '[{"op":"nope"}]'::jsonb)"#).unwrap();
+    }
+
+    /// A document read from a table may be compressed, stored out of line, or have a
+    /// short header that leaves it unaligned. All of them must read as the original.
+    #[pg_test]
+    fn every_form_of_storage_gives_the_same_result() {
+        Spi::run(
+            "CREATE TEMP TABLE stored (form text, misalign bool, doc jsonb);
+             ALTER TABLE stored ALTER doc SET STORAGE EXTERNAL;
+             INSERT INTO stored SELECT 'out of line', true, large FROM (
+                 SELECT jsonb_build_object('items', jsonb_agg(
+                     jsonb_build_object('id', i, 'v', repeat('x', 50)))) AS large
+                 FROM generate_series(1, 200) i) d;
+             ALTER TABLE stored ALTER doc SET STORAGE EXTENDED;
+             INSERT INTO stored SELECT 'compressed', true, (doc::text)::jsonb FROM stored;
+             INSERT INTO stored VALUES
+                 ('short header', true, '{\"items\": [{\"id\": 1}, {\"id\": 2.50}]}');",
+        )
+        .expect("SPI ok");
+        let forms = Spi::get_one::<String>(
+            "SELECT string_agg(form, ', ' ORDER BY form) FROM stored WHERE CASE form
+                 WHEN 'out of line' THEN pg_column_compression(doc) IS NULL
+                                     AND pg_column_size(doc) > 8192
+                 WHEN 'compressed' THEN pg_column_compression(doc) IS NOT NULL
+                 ELSE pg_column_size(doc) < 127 END",
+        )
+        .expect("SPI ok");
+        assert_eq!(
+            forms.as_deref(),
+            Some("compressed, out of line, short header"),
+            "the table does not hold the forms this test is about"
+        );
+
+        for call in [
+            "jsonb_apply_changeset(D, '[{\"op\":\"set\",\"path\":\"a\",\"value\":1}]')",
+            "jsonb_array_contains_id(D, 'items', 'id', '2')",
+            "jsonb_array_delete_where(D, 'items', 'id', '2')",
+            "jsonb_array_insert_where(D, 'items', D, 'id', 'ASC')",
+            "jsonb_array_update_multi_row(ARRAY[D, D], 'items', 'id', '2', D)",
+            "jsonb_array_update_where(D, 'items', 'id', '2', D)",
+            "jsonb_array_update_where_batch(D, 'items', 'id',
+                 jsonb_build_array(jsonb_build_object('match_value', 2, 'updates', D)))",
+            "jsonb_deep_merge(D, D)",
+            "jsonb_delta_array_update_where_path(D, 'items', 'id', '2', 'a.b', D)",
+            "jsonb_delta_set_path(D, 'items[1].id', D)",
+            "jsonb_extract_id(D, 'items')",
+            "jsonb_merge_at_path(D, D, '{a,b}')",
+            "jsonb_merge_shallow(D, D)",
+            "jsonb_smart_patch_array(D, D, 'items', 'id', '2')",
+            "jsonb_smart_patch_nested(D, D, '{a}')",
+            "jsonb_smart_patch_scalar(D, D)",
+        ] {
+            // Text and back makes a plain copy in memory.
+            let same = Spi::get_one::<bool>(&format!(
+                "SELECT bool_and((SELECT array_agg(r::text) FROM {} r)
+                     IS NOT DISTINCT FROM (SELECT array_agg(r::text) FROM {} r))
+                 FROM stored",
+                call.replace('D', "stored.doc"),
+                call.replace('D', "(stored.doc::text::jsonb)"),
+            ))
+            .expect("SPI ok");
+            assert_eq!(same, Some(true), "{call}");
+        }
     }
 }

@@ -5,8 +5,10 @@
 //! are slower, and refuse documents nested deeper than `serde_json` parses.
 //! `jsonb_apply_changeset_reference` is the exception: it runs the same operations
 //! as the function that ships and checks only the conversions around them.
-// Reason: `#[pg_extern]` requires owned arguments.
-#![allow(clippy::needless_pass_by_value)]
+#![allow(
+    clippy::needless_pass_by_value,
+    reason = "pg_extern takes owned arguments"
+)]
 
 use pgrx::prelude::*;
 use pgrx::JsonB;
@@ -148,7 +150,10 @@ fn jsonb_array_update_where_batch_reference(
 }
 
 /// Reference for `jsonb_array_update_multi_row`.
-#[allow(clippy::needless_collect)]
+#[allow(
+    clippy::needless_collect,
+    reason = "the iterator outlives the arguments, so the rows are computed first"
+)]
 #[pg_extern(
     immutable,
     parallel_safe,
@@ -466,7 +471,6 @@ fn jsonb_smart_patch_nested_reference(
     strict,
     name = "jsonb_smart_patch_array_reference"
 )]
-#[allow(clippy::needless_pass_by_value)] // pgrx FFI signature required
 fn jsonb_smart_patch_array_reference(
     target: JsonB,
     source: JsonB,

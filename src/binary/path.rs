@@ -1,182 +1,44 @@
 //! Setting a value at a nested path.
 
-use super::builder::JsonbBuilder;
-use super::datum::RawJsonb;
-use super::value::{
-    array_container, collect_elements, element_matches, empty_object_value, is_object,
-    jsonb_type_name, key_value, navigate_read, next_token, object_container, root_as_value,
-};
-use crate::depth::{excerpt, Allowance};
-use pgrx::pg_sys;
 use pgrx::prelude::*;
 
-/// Set `value` at `path` in `target`, creating intermediates, without
-/// materializing the document.
-///
-/// The rebuild recurses once per path segment, which `parse_path` limits.
-// Reason: `#[pg_extern]` requires owned arguments, as above.
-#[allow(clippy::needless_pass_by_value)]
+use super::array::{matching_object, rebuild_array};
+use super::builder::Builder;
+use super::datum::RawJsonb;
+use super::value::Value;
+use crate::depth::{excerpt, validate_array_index, Allowance, MAX_JSONB_ARRAY_SIZE};
+use crate::path::{parse_path, PathSegment};
+use crate::value::validate_match_key;
+
+/// Set `value` at `path`, creating what is missing on the way.
+#[allow(
+    clippy::needless_pass_by_value,
+    reason = "pg_extern takes owned arguments"
+)]
 #[pg_extern(immutable, parallel_safe, strict)]
 fn jsonb_delta_set_path(target: RawJsonb, path: &str, value: RawJsonb) -> RawJsonb {
-    let segments = crate::path::parse_path(path)
-        .unwrap_or_else(|e| error!("Invalid path '{}': {}", excerpt(path), e));
-    // Reason: pointers come from detoasted datums and the palloc'ing builder.
-    unsafe {
-        let vroot = root_as_value(&value);
-        // Every index is validated (serde does this lazily while navigating; the
-        // first over-limit index errors first either way, since the path is one
-        // chain).
-        for seg in &segments {
-            if let crate::path::PathSegment::Index(idx) = seg {
-                crate::depth::validate_array_index(*idx, crate::depth::MAX_JSONB_ARRAY_SIZE)
-                    .unwrap_or_else(|e| error!("Failed to set path '{}': {}", excerpt(path), e));
-            }
-        }
-        let troot = root_as_value(&target);
-        let mut state = JsonbBuilder::new();
-        push_value_for_level(
-            Some(&troot),
-            &segments,
-            &vroot,
-            &mut state,
-            &mut Allowance::new(),
-        )
+    let segments =
+        parse_path(path).unwrap_or_else(|e| error!("Invalid path '{}': {}", excerpt(path), e));
+    let mut out = Builder::new();
+    validate_indexes(&segments)
+        .and_then(|()| {
+            push_with_value_set(
+                &mut out,
+                Some(target.root()),
+                &segments,
+                Some(value.root()),
+                &mut Allowance::new(),
+            )
+        })
         .unwrap_or_else(|e| error!("Failed to set path '{}': {}", excerpt(path), e));
-        RawJsonb(pg_sys::JsonbValueToJsonb(state.finish()))
-    }
+    out.finish()
 }
 
-/// Build the value for one path level: the existing `node` (or `None` when the
-/// key/index was absent or the wrong type) with `value` set at `segs`.
-///
-/// Mirrors `crate::path::set_path` exactly, including its destructive create:
-/// a level whose existing value is the wrong container type is replaced by a
-/// fresh empty one (its contents dropped), and array indexing pads with JSON
-/// nulls up to the index.
-///
-/// # Safety
-///
-/// `segs` must be non-empty; `node`, `value`, and every container reached
-/// through them must outlive the call.
-// Reason: a single recursive spine-rebuild whose Key/Index cases must stay in
-// one place to be reviewable against the JsonbValue stream; splitting it would
-// scatter the unsafe pointer handling for no correctness gain.
-#[allow(clippy::too_many_lines)]
-unsafe fn push_value_for_level(
-    node: Option<&pg_sys::JsonbValue>,
-    segs: &[crate::path::PathSegment],
-    value: &pg_sys::JsonbValue,
-    state: &mut JsonbBuilder,
-    allowance: &mut Allowance,
-) -> Result<(), String> {
-    use crate::path::PathSegment;
-    let is_last = segs.len() == 1;
-    unsafe {
-        match &segs[0] {
-            PathSegment::Key(key) => {
-                state.push(
-                    pg_sys::JsonbIteratorToken::WJB_BEGIN_OBJECT,
-                    std::ptr::null_mut(),
-                );
-                // Copy every off-path key of the existing object; remember the
-                // on-path child if it is there.
-                let mut child: Option<pg_sys::JsonbValue> = None;
-                let container = node.map_or(std::ptr::null_mut(), |v| object_container(v));
-                if !container.is_null() {
-                    let mut it = pg_sys::JsonbIteratorInit(container);
-                    let mut k = std::mem::zeroed::<pg_sys::JsonbValue>();
-                    let mut v = std::mem::zeroed::<pg_sys::JsonbValue>();
-                    next_token(&raw mut it, &raw mut k);
-                    loop {
-                        let tok = next_token(&raw mut it, &raw mut k);
-                        if tok != pg_sys::JsonbIteratorToken::WJB_KEY {
-                            break;
-                        }
-                        next_token(&raw mut it, &raw mut v);
-                        let is_key = k.type_ == pg_sys::jbvType::jbvString
-                            && usize::try_from(k.val.string.len).unwrap_or(0) == key.len()
-                            && std::slice::from_raw_parts(k.val.string.val.cast::<u8>(), key.len())
-                                == key.as_bytes();
-                        if is_key {
-                            child = Some(v);
-                        } else {
-                            state.push(pg_sys::JsonbIteratorToken::WJB_KEY, &raw mut k);
-                            state.push(pg_sys::JsonbIteratorToken::WJB_VALUE, &raw mut v);
-                        }
-                    }
-                }
-                let mut kk = key_value(key);
-                state.push(pg_sys::JsonbIteratorToken::WJB_KEY, &raw mut kk);
-                if is_last {
-                    let mut val = *value;
-                    state.push(pg_sys::JsonbIteratorToken::WJB_VALUE, &raw mut val);
-                } else {
-                    push_value_for_level(child.as_ref(), &segs[1..], value, state, allowance)?;
-                }
-                state.push(
-                    pg_sys::JsonbIteratorToken::WJB_END_OBJECT,
-                    std::ptr::null_mut(),
-                );
-            }
-            PathSegment::Index(idx) => {
-                let idx = *idx;
-                state.push(
-                    pg_sys::JsonbIteratorToken::WJB_BEGIN_ARRAY,
-                    std::ptr::null_mut(),
-                );
-                let arr = node.map_or(std::ptr::null_mut(), |v| array_container(v));
-                let elements = if arr.is_null() {
-                    Vec::new()
-                } else {
-                    collect_elements(arr)
-                };
-                let existing_len = elements.len();
-                allowance.pad(idx.saturating_sub(existing_len))?;
-
-                // Elements before the target index: the existing ones, then
-                // JSON-null padding to reach the index (`ensure_array_capacity`).
-                for e in elements.iter().take(idx.min(existing_len)) {
-                    let mut e = *e;
-                    state.push(pg_sys::JsonbIteratorToken::WJB_ELEM, &raw mut e);
-                }
-                for _ in existing_len..idx {
-                    let mut n = std::mem::zeroed::<pg_sys::JsonbValue>();
-                    n.type_ = pg_sys::jbvType::jbvNull;
-                    state.push(pg_sys::JsonbIteratorToken::WJB_ELEM, &raw mut n);
-                }
-                // The target index itself.
-                if is_last {
-                    let mut val = *value;
-                    state.push(pg_sys::JsonbIteratorToken::WJB_ELEM, &raw mut val);
-                } else {
-                    let child = elements.get(idx);
-                    push_value_for_level(child, &segs[1..], value, state, allowance)?;
-                }
-                // Trailing elements the set did not disturb.
-                for e in elements.iter().skip(idx + 1) {
-                    let mut e = *e;
-                    state.push(pg_sys::JsonbIteratorToken::WJB_ELEM, &raw mut e);
-                }
-                state.push(
-                    pg_sys::JsonbIteratorToken::WJB_END_ARRAY,
-                    std::ptr::null_mut(),
-                );
-            }
-        }
-    }
-    Ok(())
-}
-
-/// Set a nested field in the first matching element of a top-level array, without
-/// materializing the document.
-///
-/// Behaviourally identical to `jsonb_delta_array_update_where_path`, error text
-/// and the trailing-index no-op included.
-// Reason: `#[pg_extern]` requires owned arguments, as above.
-#[allow(clippy::needless_pass_by_value)]
-// Reason: the navigate-read then set-path-with-leaf flow, plus the trailing-Index
-// quirk handling, reads as one procedure; extracting fragments would obscure it.
-#[allow(clippy::too_many_lines)]
+/// Set a nested field in the first element whose `match_key` equals `match_value`.
+#[allow(
+    clippy::needless_pass_by_value,
+    reason = "pg_extern takes owned arguments"
+)]
 #[pg_extern(immutable, parallel_safe, strict)]
 fn jsonb_delta_array_update_where_path(
     target: RawJsonb,
@@ -186,163 +48,146 @@ fn jsonb_delta_array_update_where_path(
     update_path: &str,
     update_value: RawJsonb,
 ) -> RawJsonb {
-    crate::value::validate_match_key(match_key).unwrap_or_else(|e| error!("{}", e));
-    let segments = crate::path::parse_path(update_path)
+    validate_match_key(match_key).unwrap_or_else(|e| error!("{}", e));
+    let segments = parse_path(update_path)
         .unwrap_or_else(|e| error!("Invalid update path '{}': {}", excerpt(update_path), e));
-    // Reason: pointers come from detoasted datums and the palloc'ing builder.
-    unsafe {
-        // The array must be present at the top-level key and be an array. A
-        // non-object target reads as "does not exist", matching `get_mut`.
-        let arr_val = if is_object(&target) {
-            let mut k = key_value(array_key);
-            let f = pg_sys::findJsonbValueFromContainer(
-                target.container(),
-                pg_sys::JB_FOBJECT,
-                &raw mut k,
-            );
-            if f.is_null() {
-                None
-            } else {
-                Some(*f)
-            }
-        } else {
-            None
-        };
-        match arr_val {
-            None => error!(
-                "Array path '{}' does not exist in document",
-                excerpt(array_key)
-            ),
-            Some(v) if array_container(&v).is_null() => error!(
-                "Path '{}' does not point to an array, found: {}",
-                excerpt(array_key),
-                jsonb_type_name(&v)
-            ),
-            Some(_) => {}
-        }
 
-        let uroot = root_as_value(&update_value);
-        let mv = root_as_value(&match_value);
-
-        // Rebuild the document, transforming the first matching element only.
-        let mut state = JsonbBuilder::new();
-        state.push(
-            pg_sys::JsonbIteratorToken::WJB_BEGIN_OBJECT,
-            std::ptr::null_mut(),
+    let doc = target.root().as_object();
+    let found = doc.and_then(|doc| Some((doc, doc.get(array_key.as_bytes())?)));
+    let Some((doc, array)) = found else {
+        error!(
+            "Array path '{}' does not exist in document",
+            excerpt(array_key)
         );
-        let mut it = pg_sys::JsonbIteratorInit(target.container());
-        let mut key = std::mem::zeroed::<pg_sys::JsonbValue>();
-        let mut val = std::mem::zeroed::<pg_sys::JsonbValue>();
-        next_token(&raw mut it, &raw mut key);
-        let mut done = false;
-        loop {
-            let tok = next_token(&raw mut it, &raw mut key);
-            if tok != pg_sys::JsonbIteratorToken::WJB_KEY {
-                break;
-            }
-            let is_target = key.type_ == pg_sys::jbvType::jbvString
-                && usize::try_from(key.val.string.len).unwrap_or(0) == array_key.len()
-                && std::slice::from_raw_parts(key.val.string.val.cast::<u8>(), array_key.len())
-                    == array_key.as_bytes();
-            next_token(&raw mut it, &raw mut val);
-            state.push(pg_sys::JsonbIteratorToken::WJB_KEY, &raw mut key);
+    };
+    if array.as_array().is_none() {
+        error!(
+            "Path '{}' does not point to an array, found: {}",
+            excerpt(array_key),
+            array.type_name()
+        );
+    }
 
-            if !is_target {
-                state.push(pg_sys::JsonbIteratorToken::WJB_VALUE, &raw mut val);
+    let wanted = match_value.root();
+    let value = update_value.root();
+    let mut done = false;
+    rebuild_array(doc, array_key, |out, array| {
+        for element in array.iter() {
+            if done || matching_object(element, match_key, wanted).is_none() {
+                out.value(element);
                 continue;
             }
-
-            state.push(
-                pg_sys::JsonbIteratorToken::WJB_BEGIN_ARRAY,
-                std::ptr::null_mut(),
-            );
-            let mut ait = pg_sys::JsonbIteratorInit(val.val.binary.data);
-            let mut ev = std::mem::zeroed::<pg_sys::JsonbValue>();
-            next_token(&raw mut ait, &raw mut ev);
-            loop {
-                let etok = next_token(&raw mut ait, &raw mut ev);
-                if etok != pg_sys::JsonbIteratorToken::WJB_ELEM {
-                    break;
-                }
-                if !done && element_matches(&ev, match_key, &mv) {
-                    done = true;
-                    // Parent index segments are bounds-checked, only on a match,
-                    // exactly as serde validates them while navigating.
-                    for seg in &segments[..segments.len() - 1] {
-                        if let crate::path::PathSegment::Index(idx) = seg {
-                            crate::depth::validate_array_index(
-                                *idx,
-                                crate::depth::MAX_JSONB_ARRAY_SIZE,
-                            )
-                            .unwrap_or_else(|e| error!("{}", e));
-                        }
-                    }
-                    push_updated_element(&ev, &segments, &uroot, &mut state)
-                        .unwrap_or_else(|e| error!("{}", e));
-                } else {
-                    state.push(pg_sys::JsonbIteratorToken::WJB_ELEM, &raw mut ev);
-                }
-            }
-            state.push(
-                pg_sys::JsonbIteratorToken::WJB_END_ARRAY,
-                std::ptr::null_mut(),
-            );
+            done = true;
+            push_updated_element(out, element, &segments, value)
+                .unwrap_or_else(|e| error!("{}", e));
         }
-        state.push(
-            pg_sys::JsonbIteratorToken::WJB_END_OBJECT,
-            std::ptr::null_mut(),
-        );
-        RawJsonb(pg_sys::JsonbValueToJsonb(state.finish()))
+    })
+}
+
+fn validate_indexes(path: &[PathSegment]) -> Result<(), String> {
+    path.iter().try_for_each(|segment| match segment {
+        PathSegment::Key(_) => Ok(()),
+        PathSegment::Index(index) => validate_array_index(*index, MAX_JSONB_ARRAY_SIZE),
+    })
+}
+
+/// Push `element` with `value` set at `path`.
+///
+/// A path that ends in an array index sets nothing, but does create the containers
+/// that lead there.
+fn push_updated_element<'a>(
+    out: &mut Builder<'a>,
+    element: Value<'a>,
+    path: &'a [PathSegment],
+    value: Value<'a>,
+) -> Result<(), String> {
+    let (last, parent) = path.split_last().expect("a path has a segment");
+    validate_indexes(parent)?;
+    let allowance = &mut Allowance::new();
+    match (last, parent.last()) {
+        (PathSegment::Key(_), _) => {
+            push_with_value_set(out, Some(element), path, Some(value), allowance)
+        }
+        (PathSegment::Index(_), None) => {
+            out.value(element);
+            Ok(())
+        }
+        (PathSegment::Index(_), Some(leaf)) => {
+            // Setting the parent to what is there already creates the way to it.
+            let current = navigate(element, parent).or_else(|| match leaf {
+                PathSegment::Key(_) => None,
+                PathSegment::Index(_) => Some(Value::null()),
+            });
+            push_with_value_set(out, Some(element), parent, current, allowance)
+        }
     }
 }
 
-/// Push the matched `element` with `value` set at `segments`, as one array
-/// element. Reproduces the serde rule that a path ending in an array index sets
-/// nothing (a no-op that still creates the parent intermediates).
+/// The value at `path`, as [`crate::path::navigate_path`] finds it.
+fn navigate<'a>(start: Value<'a>, path: &[PathSegment]) -> Option<Value<'a>> {
+    path.iter()
+        .try_fold(start, |current, segment| match segment {
+            PathSegment::Key(key) => current.as_object()?.get(key.as_bytes()),
+            PathSegment::Index(index) => current.as_array()?.get(*index),
+        })
+}
+
+/// Push `node` with `value` set at `path`, or an empty object for `None`.
 ///
-/// # Safety
-///
-/// `segments` is non-empty; all pointers must outlive the call.
-unsafe fn push_updated_element(
-    element: &pg_sys::JsonbValue,
-    segments: &[crate::path::PathSegment],
-    value: &pg_sys::JsonbValue,
-    state: &mut JsonbBuilder,
+/// As [`crate::path::set_path`] does, this replaces a container of the wrong type by
+/// an empty one, and fills an array with nulls up to an index beyond its end. It
+/// recurses once per segment, of which `parse_path` limits the number.
+fn push_with_value_set<'a>(
+    out: &mut Builder<'a>,
+    node: Option<Value<'a>>,
+    path: &'a [PathSegment],
+    value: Option<Value<'a>>,
+    allowance: &mut Allowance,
 ) -> Result<(), String> {
-    use crate::path::PathSegment;
-    let mut allowance = Allowance::new();
-    unsafe {
-        match segments.last().expect("segments is non-empty") {
-            // The common case: a field name. Identical to set_path.
-            PathSegment::Key(_) => {
-                push_value_for_level(Some(element), segments, value, state, &mut allowance)
-            }
-            PathSegment::Index(_) => {
-                if segments.len() == 1 {
-                    // A lone trailing index sets nothing: the element is untouched.
-                    let mut e = *element;
-                    state.push(pg_sys::JsonbIteratorToken::WJB_ELEM, &raw mut e);
-                    Ok(())
-                } else {
-                    // Navigate/create the parent path but leave its leaf as the
-                    // navigation found or synthesized it -- serde skips the final
-                    // index set. set_path over the parent with the leaf's own
-                    // value reproduces exactly this (it overwrites the leaf with
-                    // itself, or with the type-appropriate default when absent).
-                    let parent = &segments[..segments.len() - 1];
-                    let leaf = navigate_read(element, parent).unwrap_or_else(|| {
-                        match parent.last().expect("parent is non-empty") {
-                            PathSegment::Key(_) => empty_object_value(),
-                            PathSegment::Index(_) => {
-                                let mut n = std::mem::zeroed::<pg_sys::JsonbValue>();
-                                n.type_ = pg_sys::jbvType::jbvNull;
-                                n
-                            }
-                        }
-                    });
-                    push_value_for_level(Some(element), parent, &leaf, state, &mut allowance)
+    let Some((segment, rest)) = path.split_first() else {
+        if let Some(value) = value {
+            out.value(value);
+        } else {
+            out.begin_object();
+            out.end_object();
+        }
+        return Ok(());
+    };
+    match segment {
+        PathSegment::Key(key) => {
+            let key = key.as_bytes();
+            let mut child = None;
+            out.begin_object();
+            if let Some(object) = node.and_then(Value::as_object) {
+                for (name, member) in object.iter() {
+                    if name == key {
+                        child = Some(member);
+                    } else {
+                        out.key(name);
+                        out.value(member);
+                    }
                 }
             }
+            out.key(key);
+            push_with_value_set(out, child, rest, value, allowance)?;
+            out.end_object();
+        }
+        PathSegment::Index(index) => {
+            let elements: Vec<_> = node
+                .and_then(Value::as_array)
+                .map_or_else(Vec::new, |array| array.iter().collect());
+            allowance.pad(index.saturating_sub(elements.len()))?;
+
+            out.begin_array();
+            for i in 0..*index {
+                out.value(elements.get(i).copied().unwrap_or_else(Value::null));
+            }
+            push_with_value_set(out, elements.get(*index).copied(), rest, value, allowance)?;
+            for element in elements.iter().skip(index + 1) {
+                out.value(*element);
+            }
+            out.end_array();
         }
     }
+    Ok(())
 }

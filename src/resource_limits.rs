@@ -5,9 +5,10 @@ mod tests {
     use pgrx::prelude::*;
 
     /// Make a query cancel pending, as `statement_timeout` does, and pass `doc` on.
+    #[allow(unsafe_code, reason = "a cancel has no safe interface")]
     #[pg_extern]
     fn with_pending_cancel(doc: pgrx::JsonB) -> pgrx::JsonB {
-        // Reason: these are the flags PostgreSQL's own signal handler sets.
+        // SAFETY: PostgreSQL's own signal handler sets these flags at any time.
         unsafe {
             pg_sys::QueryCancelPending = 1;
             pg_sys::InterruptPending = 1;
@@ -16,9 +17,10 @@ mod tests {
     }
 
     /// Reached only if the function under test returned without noticing.
+    #[allow(unsafe_code, reason = "a cancel has no safe interface")]
     #[pg_extern]
     fn clear_pending_cancel(result: &str) -> bool {
-        // Reason: as above.
+        // SAFETY: as above.
         unsafe {
             pg_sys::QueryCancelPending = 0;
             pg_sys::InterruptPending = 0;

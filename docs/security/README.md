@@ -12,8 +12,8 @@ This directory contains all security-related documentation for jsonb_delta.
 
 What is in place:
 
-- **Memory safety**: Rust, with `unsafe` confined to `src/binary.rs`, which reads PostgreSQL's
-  binary JSONB format. CI runs the full test suite on PostgreSQL 15-19 servers built with
+- **Memory safety**: Rust, with `unsafe` confined to four files in `src/binary/`, which read and write
+  PostgreSQL's binary JSONB format. CI runs the full test suite on PostgreSQL 15-19 servers built with
   assertions and memory-context checks.
 - **Differential testing**: results are compared with native SQL and with an independent
   safe-Rust implementation of the same functions.

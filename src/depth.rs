@@ -38,14 +38,12 @@ pub fn excerpt(text: &str) -> Cow<'_, str> {
 
 /// Maximum number of elements allowed in a single JSONB array.
 /// Prevents OOM attacks via large index padding (e.g., arr[999999999]).
-#[allow(dead_code)]
 pub const MAX_JSONB_ARRAY_SIZE: usize = 100_000;
 
 /// Return `Err` if `idx` would require padding an array beyond `max` elements.
 ///
 /// # Errors
 /// Returns an error string if `idx >= max`.
-#[allow(dead_code)]
 pub fn validate_array_index(idx: usize, max: usize) -> Result<(), String> {
     if idx >= max {
         Err(format!(
@@ -160,40 +158,6 @@ pub fn validate_depth(val: &Value, max_depth: usize) -> Result<(), String> {
     Ok(())
 }
 
-/// Get the maximum nesting depth of a JSONB value
-///
-/// Traverses the entire JSONB structure to find the deepest nesting level.
-/// Useful for analysis and testing.
-///
-/// # Arguments
-/// * `val` - The JSONB value to analyze
-///
-/// # Returns
-/// Maximum nesting depth found (0 for scalars, 1 for shallow objects, etc.)
-#[allow(dead_code)]
-pub fn get_max_depth(val: &Value) -> usize {
-    fn check_depth(val: &Value, current: usize) -> usize {
-        match val {
-            Value::Object(map) => {
-                let mut max_child = current;
-                for v in map.values() {
-                    max_child = max_child.max(check_depth(v, current + 1));
-                }
-                max_child
-            }
-            Value::Array(arr) => {
-                let mut max_child = current;
-                for v in arr {
-                    max_child = max_child.max(check_depth(v, current + 1));
-                }
-                max_child
-            }
-            _ => current,
-        }
-    }
-    check_depth(val, 0)
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -234,14 +198,6 @@ mod tests {
     }
 
     #[test]
-    fn test_get_max_depth() {
-        assert_eq!(get_max_depth(&json!(42)), 0);
-        assert_eq!(get_max_depth(&json!({"a": 1})), 1);
-        assert_eq!(get_max_depth(&json!({"a": {"b": {"c": 1}}})), 3);
-        assert_eq!(get_max_depth(&json!([{"a": [1, 2]}])), 3);
-    }
-
-    #[test]
     fn test_max_depth_within_limit() {
         // Create exactly MAX_JSONB_DEPTH levels by building from the inside out
         let mut deep = json!({"level": 1}); // Start with level 1
@@ -252,7 +208,6 @@ mod tests {
         }
 
         // Should be exactly at the limit
-        assert_eq!(get_max_depth(&deep), MAX_JSONB_DEPTH);
         assert!(validate_depth(&deep, MAX_JSONB_DEPTH).is_ok());
     }
 

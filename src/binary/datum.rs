@@ -4,31 +4,35 @@ use pgrx::pg_sys;
 use pgrx::prelude::*;
 use pgrx::PgMemoryContexts;
 
-/// A `jsonb` argument kept in `PostgreSQL`'s binary form.
+/// A `jsonb` document as `PostgreSQL` stores it.
 ///
-/// Deliberately does *not* implement `Deref` to `serde_json::Value`: the entire
-/// point is that the document is never materialized.
-pub struct RawJsonb(pub(super) *mut pg_sys::Jsonb);
+/// Invariant: the pointer is to a complete, detoasted `jsonb` that lives until the
+/// call of the SQL function ends.
+pub struct RawJsonb(*mut pg_sys::Jsonb);
 
 impl RawJsonb {
-    /// The container at the root of the document.
-    pub(super) fn container(&self) -> *mut pg_sys::JsonbContainer {
-        // Reason: `self.0` came from `pg_detoast_datum` in `from_polymorphic_datum`
-        // and is a fully detoasted, aligned `Jsonb`, so `root` is in bounds.
-        unsafe { &raw mut (*self.0).root }
+    pub const fn as_ptr(&self) -> *mut pg_sys::Jsonb {
+        self.0
     }
-}
 
-impl RawJsonb {
-    /// A detoasted copy of a `jsonb` Datum, allocated in `CurrentMemoryContext`, that
-    /// shares no memory with the Datum it came from.
+    /// The document made of `value`, in the current memory context.
     ///
     /// # Safety
-    /// `datum` must be a non-null `jsonb` Datum.
+    ///
+    /// `value` must point to a value whose parts are all live.
+    pub unsafe fn from_value(value: *mut pg_sys::JsonbValue) -> Self {
+        // SAFETY: the caller vouches for `value`, which is copied.
+        Self(unsafe { pg_sys::JsonbValueToJsonb(value) })
+    }
+
+    /// A detoasted copy of a `jsonb` datum, in the current memory context.
+    ///
+    /// # Safety
+    ///
+    /// `datum` must be a `jsonb` that is not null.
     unsafe fn copied_from(datum: pg_sys::Datum) -> Self {
-        // Reason: `pg_detoast_datum_copy` always pallocs a fresh, fully detoasted
-        // varlena with a 4-byte header, unlike `pg_detoast_datum`, which returns
-        // its input unchanged when it is already detoasted.
+        // SAFETY: the caller vouches for `datum`. Unlike `pg_detoast_datum`, this
+        // always allocates, so the copy shares no memory with it.
         let copy = unsafe { pg_sys::pg_detoast_datum_copy(datum.cast_mut_ptr()) };
         Self(copy.cast())
     }
@@ -49,8 +53,8 @@ impl FromDatum for RawJsonb {
         if is_null {
             return None;
         }
-        // `pg_detoast_datum` rather than `..._packed`: the packed form may carry a
-        // 1-byte varlena header, and the `Jsonb` layout assumes the 4-byte one.
+        // SAFETY: the caller vouches for `datum`. Not `pg_detoast_datum_packed`:
+        // that may leave a header of 1 byte, and `Jsonb` has one of 4.
         let detoasted = unsafe { pg_sys::pg_detoast_datum(datum.cast_mut_ptr()) };
         Some(Self(detoasted.cast()))
     }
@@ -64,11 +68,12 @@ impl FromDatum for RawJsonb {
         if is_null {
             return None;
         }
+        // SAFETY: the caller vouches for `datum`.
         memory_context.switch_to(|_| Some(unsafe { Self::copied_from(datum) }))
     }
 }
 
-// Reason: this is what lets `RawJsonb` be an array element (`Array<RawJsonb>`).
+// SAFETY: this is what lets `RawJsonb` be an array element (`Array<RawJsonb>`).
 // `As<'src>` does not name `'src`, so the trait requires that the value not let
 // safe code read the source Datum's memory: arrays hand out elements that can
 // outlive the array. Each element is therefore a detoasted copy of its own.
@@ -78,6 +83,7 @@ unsafe impl pgrx::datum::UnboxDatum for RawJsonb {
     where
         Self: 'src,
     {
+        // SAFETY: the caller vouches for `d`.
         unsafe { Self::copied_from(d.sans_lifetime()) }
     }
 }
@@ -101,12 +107,12 @@ impl_sql_translatable!(RawJsonb, "jsonb");
 // defers to the `FromDatum` / `IntoDatum` impls above, exactly as pgrx's own
 // `argue_from_datum!` and `impl_repackage_into_datum!` do for `JsonB`.
 //
-// Reason: `unsafe impl` is required by the traits themselves. The obligation is
-// that the datum handed over really is of the SQL type declared in
+// SAFETY: the datum handed over is of the SQL type declared in
 // `SqlTranslatable`, which holds because both sides say `jsonb`.
 unsafe impl<'fcx> pgrx::callconv::ArgAbi<'fcx> for RawJsonb {
     unsafe fn unbox_arg_unchecked(arg: pgrx::callconv::Arg<'_, 'fcx>) -> Self {
         let index = arg.index();
+        // SAFETY: the caller vouches for `arg`.
         unsafe {
             arg.unbox_arg_using_from_datum()
                 .unwrap_or_else(|| panic!("argument {index} must not be null"))
@@ -114,12 +120,14 @@ unsafe impl<'fcx> pgrx::callconv::ArgAbi<'fcx> for RawJsonb {
     }
 }
 
+// SAFETY: as above.
 unsafe impl pgrx::callconv::BoxRet for RawJsonb {
     unsafe fn box_into<'fcx>(
         self,
         fcinfo: &mut pgrx::callconv::FcInfo<'fcx>,
     ) -> pgrx::datum::Datum<'fcx> {
         match self.into_datum() {
+            // SAFETY: `datum` was made for the declared type just now.
             Some(datum) => unsafe { fcinfo.return_raw_datum(datum) },
             None => fcinfo.return_null(),
         }
@@ -130,13 +138,13 @@ unsafe impl pgrx::callconv::BoxRet for RawJsonb {
 ///
 /// Returning a Rust `String` would store its UTF-8 bytes as they are, which is
 /// wrong in a database with another encoding.
-pub(super) struct ServerText(*mut pg_sys::text);
+pub struct ServerText(*mut pg_sys::text);
 
 impl ServerText {
     /// Copy `bytes`, which must be valid in the database encoding, into a `text`.
-    pub(super) fn new(bytes: &[u8]) -> Self {
+    pub fn new(bytes: &[u8]) -> Self {
         let len = i32::try_from(bytes.len()).unwrap_or_else(|_| error!("text is too long"));
-        // Reason: `bytes` is a live slice of `len` bytes, and is copied.
+        // SAFETY: `bytes` is a live slice of `len` bytes, and is copied.
         Self(unsafe { pg_sys::cstring_to_text_with_len(bytes.as_ptr().cast(), len) })
     }
 }
@@ -153,13 +161,14 @@ impl IntoDatum for ServerText {
 
 impl_sql_translatable!(ServerText, "TEXT");
 
-// Reason: the datum handed over is the `text` built in `new`, as declared to SQL.
+// SAFETY: the datum handed over is the `text` built in `new`, as declared to SQL.
 unsafe impl pgrx::callconv::BoxRet for ServerText {
     unsafe fn box_into<'fcx>(
         self,
         fcinfo: &mut pgrx::callconv::FcInfo<'fcx>,
     ) -> pgrx::datum::Datum<'fcx> {
         match self.into_datum() {
+            // SAFETY: `datum` was made for the declared type just now.
             Some(datum) => unsafe { fcinfo.return_raw_datum(datum) },
             None => fcinfo.return_null(),
         }

@@ -60,6 +60,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `integer overflow`. A sum `numeric` cannot hold raises an error.
 - `jsonb_apply_changeset` matches numbers by value, as the other functions do:
   a `match_value` of `1` now also matches an element holding `1.0`.
+- The Rust library no longer contains the reference implementations of the SQL
+  functions, which only its tests use.
 - The Rust library enables serde_json's `arbitrary_precision` feature, which
   Cargo applies to every user of that serde_json version in the same build.
 

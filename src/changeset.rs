@@ -535,7 +535,7 @@ mod unit_tests {
     use super::*;
     use serde_json::json;
 
-    #[allow(clippy::needless_pass_by_value)]
+    #[allow(clippy::needless_pass_by_value, reason = "reads well with json!")]
     fn run(mut doc: Value, ops: Value) -> Value {
         apply_changeset(&mut doc, ops.as_array().unwrap()).unwrap();
         doc

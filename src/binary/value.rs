@@ -1,434 +1,350 @@
-//! Reading jsonb values: walking, looking up, comparing.
+//! Reading documents in the form in which `PostgreSQL` stores them.
 
-use super::builder::JsonbBuilder;
-use super::datum::RawJsonb;
+use std::cmp::Ordering;
+use std::marker::PhantomData;
+
 use pgrx::pg_sys;
 use pgrx::prelude::*;
+use pgrx::AnyNumeric;
 
-/// The next token of a container, without descending into nested ones.
+use super::datum::RawJsonb;
+
+/// A value inside a document, or one made to be put into a document.
 ///
-/// Every walk in this module goes through here, so that each of them can be
-/// cancelled: `statement_timeout` and `pg_cancel_backend` only take effect where
-/// interrupts are checked. The error unwinds as a panic, so Rust values are
-/// dropped as usual.
-///
-/// # Safety
-///
-/// `it` must point to a live iterator and `v` to a writable `JsonbValue`.
-#[inline]
-pub(super) unsafe fn next_token(
-    it: *mut *mut pg_sys::JsonbIterator,
-    v: *mut pg_sys::JsonbValue,
-) -> pg_sys::JsonbIteratorToken::Type {
-    pgrx::check_for_interrupts();
-    unsafe { pg_sys::JsonbIteratorNext(it, v, true) }
+/// Invariant: what the value points to is initialized, matches its type tag, and
+/// lives for `'a`.
+#[derive(Clone, Copy)]
+pub struct Value<'a> {
+    raw: pg_sys::JsonbValue,
+    borrowed: PhantomData<&'a ()>,
 }
 
-/// True when the container at the root of `j` is a JSONB object.
-pub(super) fn is_object(j: &RawJsonb) -> bool {
-    // Reason: JB_FOBJECT is a bit in the container header; reading it requires
-    // dereferencing the container pointer obtained above.
-    unsafe { (*j.container()).header & pg_sys::JB_FOBJECT != 0 }
+/// A [`Value`] by type.
+pub enum Kind<'a> {
+    Null,
+    Bool(bool),
+    Number(Number<'a>),
+    /// Text in the encoding of the database.
+    String(&'a [u8]),
+    Array(Array<'a>),
+    Object(Object<'a>),
 }
 
-/// Raise unless `value`, the argument called `name`, is an object.
-pub(super) fn require_object(value: &RawJsonb, name: &str) {
-    if !is_object(value) {
-        // Reason: reading the root value dereferences the detoasted datum.
-        let found = unsafe { jsonb_type_name(&root_as_value(value)) };
-        error!("{} argument must be a JSONB object, got: {}", name, found);
-    }
-}
-
-/// Read the root of a document as a single `JsonbValue`, for use as a match value.
-///
-/// # Safety
-///
-/// `j` must wrap a live, detoasted document.
-pub(super) unsafe fn root_as_value(j: &RawJsonb) -> pg_sys::JsonbValue {
-    unsafe {
-        let mut v = std::mem::zeroed::<pg_sys::JsonbValue>();
-        pg_sys::JsonbToJsonbValue(j.0, &raw mut v);
-        // A top-level scalar is stored as a one-element pseudo-array; unwrap it so
-        // the comparison sees the scalar the caller wrote.
-        if v.type_ == pg_sys::jbvType::jbvBinary
-            && (*v.val.binary.data).header & pg_sys::JB_FSCALAR != 0
-        {
-            let mut it = pg_sys::JsonbIteratorInit(v.val.binary.data);
-            let mut inner = std::mem::zeroed::<pg_sys::JsonbValue>();
-            next_token(&raw mut it, &raw mut inner);
-            next_token(&raw mut it, &raw mut inner);
-            return inner;
+impl<'a> Value<'a> {
+    /// # Safety
+    ///
+    /// The invariant of the type must hold.
+    pub const unsafe fn from_raw(raw: pg_sys::JsonbValue) -> Self {
+        Self {
+            raw,
+            borrowed: PhantomData,
         }
-        v
     }
-}
 
-/// A `JsonbValue` holding a borrowed string, for key lookups.
-pub(super) fn key_value(key: &str) -> pg_sys::JsonbValue {
-    let mut jbv = unsafe { std::mem::zeroed::<pg_sys::JsonbValue>() };
-    jbv.type_ = pg_sys::jbvType::jbvString;
-    jbv.val.string.len = i32::try_from(key.len()).unwrap_or(i32::MAX);
-    jbv.val.string.val = key.as_ptr().cast::<std::ffi::c_char>().cast_mut();
-    jbv
-}
+    /// A document that holds only this value.
+    pub fn to_document(self) -> RawJsonb {
+        let mut raw = self.raw;
+        // SAFETY: the parts of `raw` are live, by the invariant of the type.
+        unsafe { RawJsonb::from_value(&raw mut raw) }
+    }
 
-/// Type name matching `crate::value_type_name`, so error text is identical.
-///
-/// # Safety
-///
-/// `v` must be an initialized `JsonbValue` whose payload outlives the call.
-pub(super) unsafe fn jsonb_type_name(v: &pg_sys::JsonbValue) -> &'static str {
-    unsafe {
-        match v.type_ {
-            pg_sys::jbvType::jbvNull => "null",
-            pg_sys::jbvType::jbvBool => "boolean",
-            pg_sys::jbvType::jbvNumeric => "number",
-            pg_sys::jbvType::jbvString => "string",
-            pg_sys::jbvType::jbvArray => "array",
-            pg_sys::jbvType::jbvObject => "object",
-            pg_sys::jbvType::jbvBinary => {
-                if (*v.val.binary.data).header & pg_sys::JB_FARRAY == 0 {
-                    "object"
-                } else {
-                    "array"
+    pub const fn into_raw(self) -> pg_sys::JsonbValue {
+        self.raw
+    }
+
+    pub fn null() -> Self {
+        Self::new(pg_sys::jbvType::jbvNull)
+    }
+
+    pub fn bool(value: bool) -> Self {
+        let mut new = Self::new(pg_sys::jbvType::jbvBool);
+        new.raw.val.boolean = value;
+        new
+    }
+
+    /// `text` must be in the encoding of the database.
+    #[inline]
+    pub fn string(text: &'a [u8]) -> Self {
+        let mut new = Self::new(pg_sys::jbvType::jbvString);
+        new.raw.val.string.len = i32::try_from(text.len()).expect("fits in memory");
+        // PostgreSQL does not write through this pointer.
+        new.raw.val.string.val = text.as_ptr().cast::<std::ffi::c_char>().cast_mut();
+        new
+    }
+
+    /// The number that `text` denotes, or `None` if `numeric` cannot hold it.
+    pub fn number(text: &str) -> Option<Self> {
+        let numeric = AnyNumeric::try_from(text).ok()?.into_datum()?;
+        let mut new = Self::new(pg_sys::jbvType::jbvNumeric);
+        new.raw.val.numeric = numeric.cast_mut_ptr();
+        Some(new)
+    }
+
+    fn new(type_: pg_sys::jbvType::Type) -> Self {
+        Self {
+            raw: pg_sys::JsonbValue {
+                type_,
+                ..Default::default()
+            },
+            borrowed: PhantomData,
+        }
+    }
+
+    #[inline]
+    pub fn kind(self) -> Kind<'a> {
+        let val = self.raw.val;
+        // SAFETY: the type tag says which field of the union is set. By the
+        // invariant of the type, that field points to live data of that type.
+        unsafe {
+            match self.raw.type_ {
+                pg_sys::jbvType::jbvNull => Kind::Null,
+                pg_sys::jbvType::jbvBool => Kind::Bool(val.boolean),
+                pg_sys::jbvType::jbvNumeric => Kind::Number(Number {
+                    raw: val.numeric,
+                    borrowed: PhantomData,
+                }),
+                pg_sys::jbvType::jbvString => {
+                    let len = usize::try_from(val.string.len).expect("a length");
+                    Kind::String(std::slice::from_raw_parts(val.string.val.cast(), len))
                 }
-            }
-            _ => "unknown",
-        }
-    }
-}
-
-/// The object container behind a value, or null when it is not an object.
-///
-/// # Safety
-///
-/// `v` must be an initialized `JsonbValue` whose payload outlives the call.
-pub(super) unsafe fn object_container(v: &pg_sys::JsonbValue) -> *mut pg_sys::JsonbContainer {
-    unsafe {
-        if v.type_ == pg_sys::jbvType::jbvBinary
-            && (*v.val.binary.data).header & pg_sys::JB_FOBJECT != 0
-        {
-            v.val.binary.data
-        } else {
-            std::ptr::null_mut()
-        }
-    }
-}
-
-/// The array container behind a value, or null when it is not an array.
-///
-/// # Safety
-///
-/// `v` must be an initialized `JsonbValue` whose payload outlives the call.
-pub(super) unsafe fn array_container(v: &pg_sys::JsonbValue) -> *mut pg_sys::JsonbContainer {
-    unsafe {
-        if v.type_ == pg_sys::jbvType::jbvBinary
-            && (*v.val.binary.data).header & pg_sys::JB_FARRAY != 0
-        {
-            v.val.binary.data
-        } else {
-            std::ptr::null_mut()
-        }
-    }
-}
-
-/// The value of object field `key` in `elem`, or `None` when `elem` is not an
-/// object or lacks the key -- matching serde's `elem.get(key)`.
-///
-/// # Safety
-///
-/// `elem`'s payload must outlive the call.
-pub(super) unsafe fn field_of(elem: &pg_sys::JsonbValue, key: &str) -> Option<pg_sys::JsonbValue> {
-    unsafe {
-        let c = object_container(elem);
-        if c.is_null() {
-            return None;
-        }
-        let mut k = key_value(key);
-        let found = pg_sys::findJsonbValueFromContainer(c, pg_sys::JB_FOBJECT, &raw mut k);
-        if found.is_null() {
-            None
-        } else {
-            Some(*found)
-        }
-    }
-}
-
-/// Collect an array container's elements into a `Vec`, each borrowing into the
-/// source. The allocation is proportional to the array, which is already in memory.
-///
-/// # Safety
-///
-/// `array` must be a valid jsonb array container outliving the returned values.
-pub(super) unsafe fn collect_elements(
-    array: *mut pg_sys::JsonbContainer,
-) -> Vec<pg_sys::JsonbValue> {
-    unsafe {
-        let mut out = Vec::new();
-        let mut it = pg_sys::JsonbIteratorInit(array);
-        let mut ev = std::mem::zeroed::<pg_sys::JsonbValue>();
-        next_token(&raw mut it, &raw mut ev);
-        loop {
-            let tok = next_token(&raw mut it, &raw mut ev);
-            if tok != pg_sys::JsonbIteratorToken::WJB_ELEM {
-                break;
-            }
-            out.push(ev);
-        }
-        out
-    }
-}
-
-/// Scalar equality, mirroring `PostgreSQL`'s own `equalsJsonbScalarValue`.
-///
-/// Numbers are compared with `numeric_eq` rather than by bytes, so `1` and `1.0`
-/// match exactly as they do in SQL. Anything non-scalar (an object or array used
-/// as a match value) compares unequal, which is the existing behaviour.
-///
-/// # Safety
-///
-/// Both values must be initialized `JsonbValue`s whose payloads outlive the call.
-pub(super) unsafe fn scalar_equals(a: &pg_sys::JsonbValue, b: &pg_sys::JsonbValue) -> bool {
-    if a.type_ != b.type_ {
-        return false;
-    }
-    unsafe {
-        match a.type_ {
-            pg_sys::jbvType::jbvNull => true,
-            pg_sys::jbvType::jbvBool => a.val.boolean == b.val.boolean,
-            pg_sys::jbvType::jbvString => {
-                a.val.string.len == b.val.string.len && {
-                    let n = usize::try_from(a.val.string.len).unwrap_or(0);
-                    std::slice::from_raw_parts(a.val.string.val.cast::<u8>(), n)
-                        == std::slice::from_raw_parts(b.val.string.val.cast::<u8>(), n)
+                pg_sys::jbvType::jbvBinary => {
+                    let container = Container {
+                        raw: val.binary.data,
+                        borrowed: PhantomData,
+                    };
+                    if (*container.raw).header & pg_sys::JB_FARRAY == 0 {
+                        Kind::Object(Object(container))
+                    } else {
+                        Kind::Array(Array(container))
+                    }
                 }
+                other => panic!("unexpected type of jsonb value: {other}"),
             }
-            pg_sys::jbvType::jbvNumeric => {
-                // Numbers compare by value rather than by bytes, so `1` matches
-                // `1.0` exactly as it would in SQL. pgrx's AnyNumeric wraps
-                // PostgreSQL's own numeric comparison, which avoids reimplementing
-                // scale handling here.
-                let an = pgrx::AnyNumeric::from_datum(pg_sys::Datum::from(a.val.numeric), false);
-                let bn = pgrx::AnyNumeric::from_datum(pg_sys::Datum::from(b.val.numeric), false);
-                match (an, bn) {
-                    (Some(x), Some(y)) => x == y,
-                    _ => false,
-                }
-            }
+        }
+    }
+
+    pub fn as_object(self) -> Option<Object<'a>> {
+        match self.kind() {
+            Kind::Object(object) => Some(object),
+            _ => None,
+        }
+    }
+
+    pub fn as_array(self) -> Option<Array<'a>> {
+        match self.kind() {
+            Kind::Array(array) => Some(array),
+            _ => None,
+        }
+    }
+
+    pub fn is_scalar(self) -> bool {
+        !matches!(self.kind(), Kind::Array(_) | Kind::Object(_))
+    }
+
+    /// The name of the type, as used in error messages.
+    pub fn type_name(self) -> &'static str {
+        match self.kind() {
+            Kind::Null => "null",
+            Kind::Bool(_) => "boolean",
+            Kind::Number(_) => "number",
+            Kind::String(_) => "string",
+            Kind::Array(_) => "array",
+            Kind::Object(_) => "object",
+        }
+    }
+
+    /// Whether two scalars are equal, numbers by value. Containers equal nothing.
+    pub fn equals_scalar(self, other: Self) -> bool {
+        match (self.kind(), other.kind()) {
+            (Kind::Null, Kind::Null) => true,
+            (Kind::Bool(a), Kind::Bool(b)) => a == b,
+            (Kind::Number(a), Kind::Number(b)) => a.compare(b) == Ordering::Equal,
+            (Kind::String(a), Kind::String(b)) => a == b,
             _ => false,
         }
     }
-}
 
-/// Whether an array element is an object whose `match_key` equals `match_value`.
-///
-/// # Safety
-///
-/// `elem` must be a `jbvBinary` or scalar value produced by a live iterator.
-pub(super) unsafe fn element_matches(
-    elem: &pg_sys::JsonbValue,
-    match_key: &str,
-    match_value: &pg_sys::JsonbValue,
-) -> bool {
-    unsafe {
-        if elem.type_ != pg_sys::jbvType::jbvBinary {
-            return false;
-        }
-        let container = elem.val.binary.data;
-        if (*container).header & pg_sys::JB_FOBJECT == 0 {
-            return false;
-        }
-        let mut key = key_value(match_key);
-        let found =
-            pg_sys::findJsonbValueFromContainer(container, pg_sys::JB_FOBJECT, &raw mut key);
-        !found.is_null() && scalar_equals(&*found, match_value)
-    }
-}
-
-/// Total-ordering rank of a jsonb value's type, mirroring `crate::compare_values`:
-/// null < bool < number < string < (array/object, which compare equal).
-pub(super) const fn jbv_rank(t: pg_sys::jbvType::Type) -> u8 {
-    match t {
-        pg_sys::jbvType::jbvNull => 0,
-        pg_sys::jbvType::jbvBool => 1,
-        pg_sys::jbvType::jbvNumeric => 2,
-        pg_sys::jbvType::jbvString => 3,
-        _ => 4,
-    }
-}
-
-/// Order two jsonb values exactly as `crate::compare_values` orders their serde
-/// equivalents: by type rank first, then within a type. Numbers compare by
-/// value through `AnyNumeric` (`PostgreSQL`'s own numeric comparison), which for
-/// the integer and string sort keys these functions actually use gives the same
-/// order as serde's integer-then-float path; containers compare equal.
-///
-/// # Safety
-///
-/// Both must be initialized `JsonbValue`s whose payloads outlive the call.
-pub(super) unsafe fn binary_compare(
-    a: &pg_sys::JsonbValue,
-    b: &pg_sys::JsonbValue,
-) -> std::cmp::Ordering {
-    use std::cmp::Ordering;
-    // Sorting makes many comparisons without walking a container.
-    pgrx::check_for_interrupts();
-    let (ra, rb) = (jbv_rank(a.type_), jbv_rank(b.type_));
-    if ra != rb {
-        return ra.cmp(&rb);
-    }
-    unsafe {
-        match a.type_ {
-            pg_sys::jbvType::jbvBool => a.val.boolean.cmp(&b.val.boolean),
-            pg_sys::jbvType::jbvNumeric => {
-                let an = pgrx::AnyNumeric::from_datum(pg_sys::Datum::from(a.val.numeric), false);
-                let bn = pgrx::AnyNumeric::from_datum(pg_sys::Datum::from(b.val.numeric), false);
-                match (an, bn) {
-                    (Some(x), Some(y)) => x.partial_cmp(&y).unwrap_or(Ordering::Equal),
-                    _ => Ordering::Equal,
-                }
-            }
-            pg_sys::jbvType::jbvString => {
-                let na = usize::try_from(a.val.string.len).unwrap_or(0);
-                let nb = usize::try_from(b.val.string.len).unwrap_or(0);
-                let sa = std::slice::from_raw_parts(a.val.string.val.cast::<u8>(), na);
-                let sb = std::slice::from_raw_parts(b.val.string.val.cast::<u8>(), nb);
-                sa.cmp(sb)
-            }
-            // Both null, or both containers: equal, as compare_values has it.
-            _ => Ordering::Equal,
-        }
-    }
-}
-
-/// Whether `v` nests no deeper than `max`, bailing as soon as it does not.
-///
-/// Mirrors `crate::validate_depth`: a scalar or empty container is depth 0, and
-/// each level of nesting that holds a value adds one. Object keys are strings,
-/// so only values are descended -- exactly what `validate_depth` does with
-/// `map.values()`. Returns `false` at the first scalar found at level `max + 1`,
-/// which is the point where `validate_depth` raises, so the reported depth is
-/// always `max + 1` regardless of how much deeper the document goes.
-///
-/// # Safety
-///
-/// `v` must be an initialized `JsonbValue` whose payload outlives the call.
-pub(super) unsafe fn depth_within(v: &pg_sys::JsonbValue, current: usize, max: usize) -> bool {
-    unsafe {
-        if current > max {
-            return false;
-        }
-        if v.type_ != pg_sys::jbvType::jbvBinary {
-            return true; // a scalar sits at `current`, which is <= max here
-        }
-        let mut it = pg_sys::JsonbIteratorInit(v.val.binary.data);
-        let mut child = std::mem::zeroed::<pg_sys::JsonbValue>();
-        next_token(&raw mut it, &raw mut child);
-        loop {
-            let tok = next_token(&raw mut it, &raw mut child);
-            match tok {
-                // An object key: the value follows and is the thing to descend.
-                pg_sys::JsonbIteratorToken::WJB_KEY => {
-                    next_token(&raw mut it, &raw mut child);
-                    if !depth_within(&child, current + 1, max) {
-                        return false;
-                    }
-                }
-                pg_sys::JsonbIteratorToken::WJB_ELEM => {
-                    if !depth_within(&child, current + 1, max) {
-                        return false;
-                    }
-                }
-                _ => return true, // WJB_END_OBJECT / WJB_END_ARRAY
+    /// The order of [`crate::compare_values`]: null, booleans, numbers, strings,
+    /// then containers, which are equal to each other.
+    pub fn compare(self, other: Self) -> Ordering {
+        const fn rank(kind: &Kind) -> u8 {
+            match kind {
+                Kind::Null => 0,
+                Kind::Bool(_) => 1,
+                Kind::Number(_) => 2,
+                Kind::String(_) => 3,
+                Kind::Array(_) | Kind::Object(_) => 4,
             }
         }
+        // Sorting makes many comparisons without walking a container.
+        pgrx::check_for_interrupts();
+        match (self.kind(), other.kind()) {
+            (Kind::Bool(a), Kind::Bool(b)) => a.cmp(&b),
+            (Kind::Number(a), Kind::Number(b)) => a.compare(b),
+            (Kind::String(a), Kind::String(b)) => a.cmp(b),
+            (a, b) => rank(&a).cmp(&rank(&b)),
+        }
     }
 }
 
-/// Read the value at `segs` under `start`, or `None` if any step is missing or
-/// type-mismatched -- exactly `crate::path::navigate_path`'s reading semantics.
+/// A `numeric` inside a document.
+#[derive(Clone, Copy)]
+pub struct Number<'a> {
+    raw: pg_sys::Numeric,
+    borrowed: PhantomData<&'a ()>,
+}
+
+impl Number<'_> {
+    fn to_numeric(self) -> AnyNumeric {
+        // SAFETY: `raw` is a live `numeric`, from a value that holds one.
+        unsafe { AnyNumeric::from_datum(pg_sys::Datum::from(self.raw), false) }
+            .expect("is not null")
+    }
+
+    fn compare(self, other: Self) -> Ordering {
+        self.to_numeric()
+            .partial_cmp(&other.to_numeric())
+            .expect("numeric is totally ordered")
+    }
+
+    /// The exact decimal text, as `PostgreSQL` prints it.
+    pub fn to_text(self) -> String {
+        self.to_numeric().to_string()
+    }
+}
+
+/// An array or object inside a document.
 ///
-/// # Safety
-///
-/// `start`'s payload and everything reached through it must outlive the call.
-pub(super) unsafe fn navigate_read(
-    start: &pg_sys::JsonbValue,
-    segs: &[crate::path::PathSegment],
-) -> Option<pg_sys::JsonbValue> {
-    use crate::path::PathSegment;
-    unsafe {
-        let mut current = *start;
-        for seg in segs {
-            if current.type_ != pg_sys::jbvType::jbvBinary {
+/// Invariant: `raw` points to a container that lives for `'a`.
+#[derive(Clone, Copy)]
+struct Container<'a> {
+    raw: *mut pg_sys::JsonbContainer,
+    borrowed: PhantomData<&'a ()>,
+}
+
+impl<'a> Container<'a> {
+    fn walk(self) -> Walk<'a> {
+        let mut walk = Walk {
+            // SAFETY: the container is live, by the invariant of the type.
+            iterator: unsafe { pg_sys::JsonbIteratorInit(self.raw) },
+            current: Value::null(),
+        };
+        // The first token only opens the container.
+        walk.advance();
+        walk
+    }
+
+    /// Copy a value that a lookup returned, null if none.
+    ///
+    /// # Safety
+    ///
+    /// `found` must be null or the result of a lookup in a container that lives for `'a`.
+    unsafe fn found(found: *mut pg_sys::JsonbValue) -> Option<Value<'a>> {
+        // SAFETY: PostgreSQL returned a valid value that points into the container.
+        unsafe { found.as_ref().map(|raw| Value::from_raw(*raw)) }
+    }
+}
+
+/// A walk through one container, without descending into nested ones.
+struct Walk<'a> {
+    iterator: *mut pg_sys::JsonbIterator,
+    /// What came with the last token. It means nothing after the last member.
+    current: Value<'a>,
+}
+
+impl Walk<'_> {
+    /// Move to the next token.
+    ///
+    /// Every loop over a document goes through here, so that all of them can be
+    /// cancelled: `statement_timeout` and `pg_cancel_backend` take effect only where
+    /// interrupts are checked.
+    #[inline]
+    fn advance(&mut self) -> pg_sys::JsonbIteratorToken::Type {
+        pgrx::check_for_interrupts();
+        // SAFETY: the iterator came from `JsonbIteratorInit`. At the end PostgreSQL
+        // sets it to null, which it accepts, and then only reports the end again.
+        // The value points into the container, which outlives the walk.
+        unsafe {
+            pg_sys::JsonbIteratorNext(&raw mut self.iterator, &raw mut self.current.raw, true)
+        }
+    }
+}
+
+#[derive(Clone, Copy)]
+pub struct Object<'a>(Container<'a>);
+
+impl<'a> Object<'a> {
+    pub fn get(self, key: &[u8]) -> Option<Value<'a>> {
+        let mut key = Value::string(key).into_raw();
+        // SAFETY: the container is live, and `key` is a string that is only read.
+        unsafe {
+            Container::found(pg_sys::findJsonbValueFromContainer(
+                self.0.raw,
+                pg_sys::JB_FOBJECT,
+                &raw mut key,
+            ))
+        }
+    }
+
+    pub fn iter(self) -> impl Iterator<Item = (&'a [u8], Value<'a>)> {
+        let mut walk = self.0.walk();
+        std::iter::from_fn(move || {
+            if walk.advance() != pg_sys::JsonbIteratorToken::WJB_KEY {
                 return None;
             }
-            let container = current.val.binary.data;
-            match seg {
-                PathSegment::Key(k) => {
-                    if (*container).header & pg_sys::JB_FOBJECT == 0 {
-                        return None;
-                    }
-                    let mut kk = key_value(k);
-                    let found = pg_sys::findJsonbValueFromContainer(
-                        container,
-                        pg_sys::JB_FOBJECT,
-                        &raw mut kk,
-                    );
-                    if found.is_null() {
-                        return None;
-                    }
-                    current = *found;
-                }
-                PathSegment::Index(i) => {
-                    if (*container).header & pg_sys::JB_FARRAY == 0 {
-                        return None;
-                    }
-                    let idx = u32::try_from(*i).unwrap_or(u32::MAX);
-                    let found = pg_sys::getIthJsonbValueFromContainer(container, idx);
-                    if found.is_null() {
-                        return None;
-                    }
-                    current = *found;
-                }
-            }
+            let Kind::String(key) = walk.current.kind() else {
+                unreachable!("object keys are strings");
+            };
+            walk.advance();
+            Some((key, walk.current))
+        })
+    }
+}
+
+#[derive(Clone, Copy)]
+pub struct Array<'a>(Container<'a>);
+
+impl<'a> Array<'a> {
+    pub fn get(self, index: usize) -> Option<Value<'a>> {
+        let index = u32::try_from(index).ok()?;
+        // SAFETY: the container is a live array.
+        unsafe { Container::found(pg_sys::getIthJsonbValueFromContainer(self.0.raw, index)) }
+    }
+
+    pub fn iter(self) -> impl Iterator<Item = Value<'a>> {
+        let mut walk = self.0.walk();
+        std::iter::from_fn(move || {
+            (walk.advance() == pg_sys::JsonbIteratorToken::WJB_ELEM).then_some(walk.current)
+        })
+    }
+}
+
+impl RawJsonb {
+    /// The whole document as a value.
+    pub fn root(&self) -> Value<'_> {
+        let mut raw = pg_sys::JsonbValue::default();
+        // SAFETY: a `RawJsonb` points to a live, detoasted document.
+        let (root, is_scalar) = unsafe {
+            pg_sys::JsonbToJsonbValue(self.as_ptr(), &raw mut raw);
+            let header = (*raw.val.binary.data).header;
+            (Value::from_raw(raw), header & pg_sys::JB_FSCALAR != 0)
+        };
+        match root.kind() {
+            // A lone scalar is stored as an array of one element, with a flag.
+            Kind::Array(array) if is_scalar => array.iter().next().expect("one element"),
+            _ => root,
         }
-        Some(current)
     }
-}
 
-/// A `JsonbValue` for an empty object `{}`, the intermediate serde's parent
-/// navigation synthesizes for an absent object key (`or_insert(Object)`).
-///
-/// # Safety
-///
-/// Uses the palloc'ing builder in the current memory context.
-pub(super) unsafe fn empty_object_value() -> pg_sys::JsonbValue {
-    unsafe {
-        let mut state = JsonbBuilder::new();
-        state.push(
-            pg_sys::JsonbIteratorToken::WJB_BEGIN_OBJECT,
-            std::ptr::null_mut(),
-        );
-        state.push(
-            pg_sys::JsonbIteratorToken::WJB_END_OBJECT,
-            std::ptr::null_mut(),
-        );
-        let j = pg_sys::JsonbValueToJsonb(state.finish());
-        let mut v = std::mem::zeroed::<pg_sys::JsonbValue>();
-        pg_sys::JsonbToJsonbValue(j, &raw mut v);
-        v
-    }
-}
-
-/// The bytes of a `jbvString`, in the database encoding.
-///
-/// # Safety
-///
-/// `v` must be a `jbvString` whose payload outlives `'a`.
-pub(super) unsafe fn string_bytes<'a>(v: &pg_sys::JsonbValue) -> &'a [u8] {
-    unsafe {
-        let n = usize::try_from(v.val.string.len).unwrap_or(0);
-        std::slice::from_raw_parts(v.val.string.val.cast::<u8>(), n)
+    /// The document as an object. Raises an error naming the argument if it is not.
+    pub fn require_object(&self, argument: &str) -> Object<'_> {
+        let root = self.root();
+        root.as_object().unwrap_or_else(|| {
+            error!(
+                "{} argument must be a JSONB object, got: {}",
+                argument,
+                root.type_name()
+            )
+        })
     }
 }
