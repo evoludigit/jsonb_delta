@@ -11,6 +11,9 @@ inputs:
   pgrx-version:
     description: cargo-pgrx version; must match the pgrx crate pinned in Cargo.toml
     required: true
+  valgrind:
+    description: Whether to install Valgrind and build PostgreSQL for it
+    default: "false"
 
 runs:
   using: composite
@@ -21,14 +24,14 @@ runs:
         sudo apt-get update
         sudo apt-get install -y build-essential bison flex pkg-config \
           libreadline-dev zlib1g-dev libicu-dev libssl-dev \
-          clang llvm libclang-dev
+          clang llvm libclang-dev ${{ inputs.valgrind == 'true' && 'valgrind' || '' }}
 
     # The binaries depend on the runner image's libraries. The month makes a new
     # PostgreSQL minor release reach CI without anyone clearing the cache.
     - name: Compute the cache key
       id: key
       shell: bash
-      run: echo "value=pgrx-${{ inputs.pgrx-version }}-pg${{ inputs.pg-version }}-${ImageOS}-$(date +%Y-%m)" >> "$GITHUB_OUTPUT"
+      run: echo "value=pgrx-${{ inputs.pgrx-version }}-pg${{ inputs.pg-version }}${{ inputs.valgrind == 'true' && '-valgrind' || '' }}-${ImageOS}-$(date +%Y-%m)" >> "$GITHUB_OUTPUT"
 
     - name: Cache cargo-pgrx and PostgreSQL
       id: cache
@@ -45,4 +48,5 @@ runs:
       shell: bash
       run: |
         cargo install --locked cargo-pgrx --version "${{ inputs.pgrx-version }}"
-        cargo pgrx init "--pg${{ inputs.pg-version }}" download
+        cargo pgrx init "--pg${{ inputs.pg-version }}" download \
+          ${{ inputs.valgrind == 'true' && '--valgrind' || '' }}
