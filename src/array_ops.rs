@@ -21,7 +21,7 @@ pub const fn is_scalar(value: &Value) -> bool {
     !matches!(value, Value::Array(_) | Value::Object(_))
 }
 
-/// [`find_element_by_match`] as the functions other than `jsonb_apply_changeset`
+/// `find_element_by_match` as the functions other than `jsonb_apply_changeset`
 /// have it: only a scalar matches.
 #[must_use]
 pub fn find_element_by_scalar(
