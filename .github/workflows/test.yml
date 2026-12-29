@@ -8,8 +8,6 @@ permissions:
 
 env:
   CARGO_TERM_COLOR: always
-  # cargo-pgrx must match the pgrx crate pinned in Cargo.toml.
-  PGRX_VERSION: "0.20.1"
 
 jobs:
   test:
@@ -25,13 +23,15 @@ jobs:
 
     steps:
       - name: Checkout code
-        uses: actions/checkout@v4
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4.4.0
+        with:
+          persist-credentials: false
 
       - name: Install the Rust toolchain
         run: rustup toolchain install
 
       - name: Cache Rust dependencies
-        uses: actions/cache@v4
+        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830  # v4.3.0
         with:
           path: |
             ~/.cargo/registry
@@ -58,7 +58,7 @@ jobs:
 
       - name: Install cargo-pgrx
         run: |
-          cargo install --locked cargo-pgrx --version "$PGRX_VERSION"
+          cargo install --locked cargo-pgrx --version "$(scripts/pgrx_version.sh)"
 
       - name: Initialize pgrx
         run: |
@@ -137,7 +137,7 @@ jobs:
 
       - name: Upload test results
         if: always()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02  # v4.6.2
         with:
           name: test-results-pg${{ matrix.pg-version }}
           path: test_output_*.txt
@@ -154,13 +154,15 @@ jobs:
 
     steps:
       - name: Checkout code
-        uses: actions/checkout@v4
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4.4.0
+        with:
+          persist-credentials: false
 
       - name: Install the Rust toolchain
         run: rustup toolchain install
 
       - name: Cache Rust dependencies
-        uses: actions/cache@v4
+        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830  # v4.3.0
         with:
           path: |
             ~/.cargo/registry
@@ -172,7 +174,6 @@ jobs:
         uses: ./.github/actions/setup-pgrx
         with:
           pg-version: ${{ matrix.pg-version }}
-          pgrx-version: ${{ env.PGRX_VERSION }}
 
       # Unit tests, doctests, and every #[pg_test] inside a server built with
       # assertions, including the comparisons with the reference implementations.
@@ -184,13 +185,15 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - name: Checkout code
-        uses: actions/checkout@v4
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4.4.0
+        with:
+          persist-credentials: false
 
       - name: Install the Rust toolchain
         run: rustup toolchain install
 
       - name: Cache Rust dependencies
-        uses: actions/cache@v4
+        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830  # v4.3.0
         with:
           path: |
             ~/.cargo/registry
@@ -210,7 +213,7 @@ jobs:
           sudo apt-get install -y postgresql-17 postgresql-server-dev-17 clang llvm libclang-dev
 
       - name: Install cargo-pgrx
-        run: cargo install --locked cargo-pgrx --version "$PGRX_VERSION"
+        run: cargo install --locked cargo-pgrx --version "$(scripts/pgrx_version.sh)"
 
       - name: Initialize pgrx
         run: cargo pgrx init --pg17=/usr/lib/postgresql/17/bin/pg_config
@@ -224,13 +227,15 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - name: Checkout code
-        uses: actions/checkout@v4
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4.4.0
+        with:
+          persist-credentials: false
 
       - name: Install the Rust toolchain
         run: rustup toolchain install
 
       - name: Cache Rust dependencies
-        uses: actions/cache@v4
+        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830  # v4.3.0
         with:
           path: |
             ~/.cargo/registry
@@ -287,7 +292,7 @@ jobs:
           echo "✅ PostgreSQL is ready and accepting connections"
 
       - name: Install cargo-pgrx
-        run: cargo install --locked cargo-pgrx --version "$PGRX_VERSION"
+        run: cargo install --locked cargo-pgrx --version "$(scripts/pgrx_version.sh)"
 
       - name: Initialize pgrx
         run: cargo pgrx init --pg17=/usr/lib/postgresql/17/bin/pg_config
@@ -306,13 +311,15 @@ jobs:
     name: Coverage
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4.4.0
+        with:
+          persist-credentials: false
 
       - name: Install the Rust toolchain
         run: rustup toolchain install
 
       - name: Install cargo-llvm-cov
-        uses: taiki-e/install-action@v2
+        uses: taiki-e/install-action@72c3ce8c13229c05980c8b8d810f42bc12148908  # v2.91.12
         with:
           tool: cargo-llvm-cov@0.9.1
 
@@ -320,7 +327,6 @@ jobs:
         uses: ./.github/actions/setup-pgrx
         with:
           pg-version: 19
-          pgrx-version: ${{ env.PGRX_VERSION }}
 
       # The instrumented library also reports from inside the server.
       - name: Run the tests with coverage

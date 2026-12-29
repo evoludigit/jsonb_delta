@@ -14,16 +14,16 @@ permissions:
 
 env:
   CARGO_TERM_COLOR: always
-  # cargo-pgrx must match the pgrx crate pinned in Cargo.toml.
-  PGRX_VERSION: "0.20.1"
 
 jobs:
   advisories:
     name: Security advisories
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
-      - uses: EmbarkStudios/cargo-deny-action@v2
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4.4.0
+        with:
+          persist-credentials: false
+      - uses: EmbarkStudios/cargo-deny-action@bb119f768ea239e765aeaef5769558d4f21213aa  # v2.1.5
         with:
           command: check advisories
 
@@ -31,8 +31,10 @@ jobs:
     name: External links
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
-      - uses: lycheeverse/lychee-action@v2
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4.4.0
+        with:
+          persist-credentials: false
+      - uses: lycheeverse/lychee-action@e7477775783ea5526144ba13e8db5eec57747ce8  # v2.9.0
         with:
           args: --config config/lychee.toml --scheme https --scheme http --max-retries 3 './**/*.md'
           fail: true
@@ -44,13 +46,14 @@ jobs:
     env:
       RUSTUP_TOOLCHAIN: nightly
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4.4.0
+        with:
+          persist-credentials: false
       - name: Install Rust nightly
         run: rustup toolchain install nightly --profile minimal
       - name: Set up pgrx
         uses: ./.github/actions/setup-pgrx
         with:
           pg-version: 19
-          pgrx-version: ${{ env.PGRX_VERSION }}
       - name: Build
         run: cargo build --release

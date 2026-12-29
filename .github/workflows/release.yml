@@ -17,8 +17,6 @@ permissions:
 
 env:
   CARGO_TERM_COLOR: always
-  # cargo-pgrx must match the pgrx crate pinned in Cargo.toml.
-  PGRX_VERSION: "0.20.1"
 
 jobs:
   version:
@@ -27,7 +25,9 @@ jobs:
     outputs:
       version: ${{ steps.check.outputs.version }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4.4.0
+        with:
+          persist-credentials: false
       - id: check
         env:
           TAG: ${{ github.ref_type == 'tag' && github.ref_name || '' }}
@@ -56,7 +56,9 @@ jobs:
         pg-version: [15, 16, 17, 18, 19]
 
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4.4.0
+        with:
+          persist-credentials: false
 
       - name: Install the Rust toolchain
         run: rustup toolchain install
@@ -76,7 +78,7 @@ jobs:
 
       - name: Install cargo-pgrx
         run: |
-          cargo install --locked cargo-pgrx --version "$PGRX_VERSION"
+          cargo install --locked cargo-pgrx --version "$(scripts/pgrx_version.sh)"
 
       - name: Initialize pgrx
         run: |
@@ -89,12 +91,14 @@ jobs:
           cargo pgrx package --pg-config=/usr/lib/postgresql/${{ matrix.pg-version }}/bin/pg_config
 
       - name: Create tarball
+        env:
+          VERSION: ${{ needs.version.outputs.version }}
         run: |
           cd target/release/jsonb_delta-pg${{ matrix.pg-version }}
-          tar czf ../jsonb_delta-v${{ needs.version.outputs.version }}-pg${{ matrix.pg-version }}.tar.gz .
+          tar czf "../jsonb_delta-v$VERSION-pg${{ matrix.pg-version }}.tar.gz" .
 
       - name: Upload release artifact
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02  # v4.6.2
         with:
           name: jsonb_delta-pg${{ matrix.pg-version }}
           path: target/release/jsonb_delta-v${{ needs.version.outputs.version }}-pg${{ matrix.pg-version }}.tar.gz
@@ -109,16 +113,20 @@ jobs:
         image: ['debian:12', 'debian:13']
         pg-version: [15, 16, 17, 18, 19]
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/download-artifact@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4.4.0
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093  # v4.3.0
         with:
           name: jsonb_delta-pg${{ matrix.pg-version }}
           path: tarball
       - name: Install the tarball in a clean container and use it
+        env:
+          VERSION: ${{ needs.version.outputs.version }}
         run: |
           docker run --rm -v "$PWD:/work:ro" ${{ matrix.image }} \
             /work/scripts/test_release_tarball.sh \
-            "/work/tarball/jsonb_delta-v${{ needs.version.outputs.version }}-pg${{ matrix.pg-version }}.tar.gz" \
+            "/work/tarball/jsonb_delta-v$VERSION-pg${{ matrix.pg-version }}.tar.gz" \
             ${{ matrix.pg-version }}
 
   create-release:
@@ -127,10 +135,14 @@ jobs:
     needs: [test, install-test]
     runs-on: ubuntu-latest
     permissions:
-      contents: write
+      contents: write      # create the release
+      id-token: write      # sign the attestation
+      attestations: write  # and store it
 
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4.4.0
+        with:
+          persist-credentials: false
 
       - name: Extract release notes from CHANGELOG.md
         run: |
@@ -144,19 +156,46 @@ jobs:
           echo '----- release notes -----'
           cat release-notes.md
 
-      - name: Download all artifacts
-        uses: actions/download-artifact@v4
+      - name: Download the tarballs
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093  # v4.3.0
         with:
-          path: release-artifacts
+          pattern: jsonb_delta-pg*
+          merge-multiple: true
+          path: dist
 
-      - name: Create Release
-        uses: softprops/action-gh-release@v3
+      - name: Write their checksums
+        run: |
+          cd dist
+          sha256sum -- *.tar.gz | tee SHA256SUMS
+
+      # A signed statement that this workflow made these files from this commit.
+      - name: Attest the files
+        uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6  # v4.2.2
         with:
-          files: release-artifacts/*/*.tar.gz
-          fail_on_unmatched_files: true
-          body_path: release-notes.md
-          draft: false
-          prerelease: ${{ contains(github.ref_name, '-') }}  # semver: any suffix
+          subject-path: dist/*
+
+      - name: Verify them as a user does, and check that a changed file fails
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          for file in dist/*; do
+            gh attestation verify "$file" --repo "$GITHUB_REPOSITORY"
+          done
+          changed="$RUNNER_TEMP/changed.tar.gz"
+          cat dist/*-pg19.tar.gz - <<<x >"$changed"
+          if gh attestation verify "$changed" --repo "$GITHUB_REPOSITORY"; then
+            echo "ERROR: a changed file passes the verification" >&2
+            exit 1
+          fi
+
+      - name: Create the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          # semver: any suffix
+          PRERELEASE: ${{ contains(github.ref_name, '-') }}
+        run: |
+          gh release create "$GITHUB_REF_NAME" dist/* --verify-tag \
+            --title "$GITHUB_REF_NAME" --notes-file release-notes.md --prerelease="$PRERELEASE"
 
   sbom:
     name: SBOM

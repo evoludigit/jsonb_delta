@@ -8,15 +8,15 @@ permissions:
 
 env:
   CARGO_TERM_COLOR: always
-  # cargo-pgrx must match the pgrx crate pinned in Cargo.toml.
-  PGRX_VERSION: "0.20.1"
 
 jobs:
   rust:
     name: Format, Clippy and rustdoc
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4.4.0
+        with:
+          persist-credentials: false
 
       - name: Install the Rust toolchain
         run: rustup toolchain install
@@ -27,7 +27,7 @@ jobs:
           cargo fmt --check --manifest-path fuzz/Cargo.toml
 
       - name: Cache dependencies
-        uses: actions/cache@v4
+        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830  # v4.3.0
         with:
           path: |
             ~/.cargo/registry
@@ -39,7 +39,6 @@ jobs:
         uses: ./.github/actions/setup-pgrx
         with:
           pg-version: 19
-          pgrx-version: ${{ env.PGRX_VERSION }}
 
       # The lint groups are configured in Cargo.toml.
       - name: Run Clippy
@@ -54,7 +53,9 @@ jobs:
     name: Oldest supported Rust
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4.4.0
+        with:
+          persist-credentials: false
 
       - name: Install the version declared in Cargo.toml
         run: |
@@ -66,7 +67,6 @@ jobs:
         uses: ./.github/actions/setup-pgrx
         with:
           pg-version: 19
-          pgrx-version: ${{ env.PGRX_VERSION }}
 
       - name: Check the library
         run: cargo check --locked
@@ -75,17 +75,21 @@ jobs:
     name: Dependencies
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
-      - uses: EmbarkStudios/cargo-deny-action@v2
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4.4.0
+        with:
+          persist-credentials: false
+      - uses: EmbarkStudios/cargo-deny-action@bb119f768ea239e765aeaef5769558d4f21213aa  # v2.1.5
 
   docs:
     name: Documentation
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4.4.0
+        with:
+          persist-credentials: false
 
       - name: Lint Markdown
-        uses: DavidAnson/markdownlint-cli2-action@v14
+        uses: DavidAnson/markdownlint-cli2-action@455b6612a7b7a80f28be9e019b70abdd11696e4e  # v14.0.0
         with:
           config: 'config/.markdownlint-cli2.yaml'
           globs: |
@@ -97,7 +101,7 @@ jobs:
 
       # Websites are checked weekly: they fail for reasons unrelated to a change.
       - name: Check links between files
-        uses: lycheeverse/lychee-action@v2
+        uses: lycheeverse/lychee-action@e7477775783ea5526144ba13e8db5eec57747ce8  # v2.9.0
         with:
           args: --config config/lychee.toml --offline './**/*.md'
           fail: true
@@ -110,17 +114,22 @@ jobs:
     name: Scripts and workflows
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4.4.0
+        with:
+          persist-credentials: false
 
       - name: Lint the shell scripts
         run: git ls-files '*.sh' | xargs shellcheck
 
-      # slsa-provenance.yml is due to be replaced.
       - name: Lint the workflows
         run: |
-          files="$(git ls-files .github/workflows | grep -v slsa-provenance)"
+          files="$(git ls-files .github/workflows)"
           # shellcheck disable=SC2086  # one argument per file
           docker run --rm -v "$PWD:/repo:ro" -w /repo rhysd/actionlint:1.7.12 $files
+
+      # Among others, it refuses actions that are not pinned to a commit.
+      - name: Check the workflows for security
+        run: pipx run zizmor==1.33.1 --offline .
 
       - name: Test the scripts
         run: |

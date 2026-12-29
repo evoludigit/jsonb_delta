@@ -1,0 +1,4 @@
+rules:
+  # A newer way to write `./`, which actionlint does not know yet.
+  self-repository:
+    disable: true

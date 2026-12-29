@@ -53,24 +53,18 @@ jobs:
           exit 1
         fi
         echo "version=$VERSION" >> "$GITHUB_OUTPUT"
+        echo "VERSION=$VERSION" >> "$GITHUB_ENV"
+        echo "SBOM=jsonb_delta-$VERSION-sbom.json" >> "$GITHUB_ENV"
         echo "Generating SBOM for version: $VERSION"
 
     - name: Checkout the release tag
-      uses: actions/checkout@v4
+      uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4.4.0
       with:
+        persist-credentials: false
         ref: v${{ steps.version.outputs.version }}
 
     - name: Install Rust
-      uses: dtolnay/rust-toolchain@stable
-
-    - name: Cache cargo dependencies
-      uses: actions/cache@v4
-      with:
-        path: |
-          ~/.cargo/registry
-          ~/.cargo/git
-          target
-        key: ${{ runner.os }}-cargo-sbom-${{ hashFiles('**/Cargo.lock') }}
+      run: rustup toolchain install
 
     - name: Install cargo-sbom (CycloneDX)
       run: |
@@ -78,14 +72,14 @@ jobs:
 
     - name: Generate SBOM (CycloneDX JSON)
       run: |
-        cargo sbom --output-format cyclone_dx_json_1_6 > "jsonb_delta-${{ steps.version.outputs.version }}-sbom.json"
+        cargo sbom --output-format cyclone_dx_json_1_6 > "$SBOM"
 
     - name: Add metadata to SBOM
       run: |
         # cargo-sbom already records the crate's own description, license and
         # repository (from Cargo.toml) as a nested component; lift them to the
         # root component and add the generation time and supplier.
-        jq --arg version "${{ steps.version.outputs.version }}" \
+        jq --arg version "$VERSION" \
            --arg timestamp "$(date -u +"%Y-%m-%dT%H:%M:%SZ")" \
            '(.metadata.component.components[] | select(.name == "jsonb_delta")) as $crate |
             .metadata.timestamp = $timestamp |
@@ -96,18 +90,18 @@ jobs:
             .metadata.component.licenses = $crate.licenses |
             .metadata.authors = [{"name": "FraiseQL Team", "email": "security@fraiseql.com"}] |
             .metadata.supplier = {"name": "Evolution Digitale", "url": ["https://github.com/evoludigit/jsonb_delta"]}' \
-          "jsonb_delta-${{ steps.version.outputs.version }}-sbom.json" > temp.json
-        mv temp.json "jsonb_delta-${{ steps.version.outputs.version }}-sbom.json"
+          "$SBOM" > temp.json
+        mv temp.json "$SBOM"
 
     - name: Validate SBOM (basic JSON validation)
       run: |
         # Validate JSON syntax
-        jq empty "jsonb_delta-${{ steps.version.outputs.version }}-sbom.json"
+        jq empty "$SBOM"
         echo "✅ SBOM JSON is valid"
 
         # Check required fields
-        BOM_FORMAT=$(jq -r '.bomFormat' "jsonb_delta-${{ steps.version.outputs.version }}-sbom.json")
-        SPEC_VERSION=$(jq -r '.specVersion' "jsonb_delta-${{ steps.version.outputs.version }}-sbom.json")
+        BOM_FORMAT=$(jq -r '.bomFormat' "$SBOM")
+        SPEC_VERSION=$(jq -r '.specVersion' "$SBOM")
 
         if [ "$BOM_FORMAT" != "CycloneDX" ]; then
           echo "❌ Invalid bomFormat: $BOM_FORMAT"
@@ -117,129 +111,40 @@ jobs:
         echo "✅ SBOM format: $BOM_FORMAT $SPEC_VERSION"
 
     - name: Install Cosign
-      uses: sigstore/cosign-installer@v3
+      uses: sigstore/cosign-installer@398d4b0eeef1380460a10c8013a76f728fb906ac  # v3.9.1
 
     - name: Sign SBOM with Cosign (keyless)
       run: |
         cosign sign-blob --yes \
-          "jsonb_delta-${{ steps.version.outputs.version }}-sbom.json" \
-          --output-signature "jsonb_delta-${{ steps.version.outputs.version }}-sbom.json.sig" \
-          --output-certificate "jsonb_delta-${{ steps.version.outputs.version }}-sbom.json.pem"
+          "$SBOM" \
+          --output-signature "$SBOM.sig" \
+          --output-certificate "$SBOM.pem"
 
         echo "✅ SBOM signed with Cosign (keyless Sigstore)"
-        echo "   Signature: jsonb_delta-${{ steps.version.outputs.version }}-sbom.json.sig"
-        echo "   Certificate: jsonb_delta-${{ steps.version.outputs.version }}-sbom.json.pem"
+        echo "   Signature: $SBOM.sig"
+        echo "   Certificate: $SBOM.pem"
 
     - name: Generate SHA256 checksums
       run: |
-        sha256sum "jsonb_delta-${{ steps.version.outputs.version }}-sbom.json" > \
-          "jsonb_delta-${{ steps.version.outputs.version }}-sbom.json.sha256"
+        sha256sum "$SBOM" > \
+          "$SBOM.sha256"
 
         echo "✅ SHA256 checksum generated"
 
-    - name: Create SBOM artifact bundle
-      run: |
-        mkdir -p sbom-artifacts
-        cp jsonb_delta-${{ steps.version.outputs.version }}-sbom.json sbom-artifacts/
-        cp jsonb_delta-${{ steps.version.outputs.version }}-sbom.json.sig sbom-artifacts/
-        cp jsonb_delta-${{ steps.version.outputs.version }}-sbom.json.pem sbom-artifacts/
-        cp jsonb_delta-${{ steps.version.outputs.version }}-sbom.json.sha256 sbom-artifacts/
-
-        # Create README for verification
-        cat > sbom-artifacts/README.md << 'EOF'
-        # jsonb_delta SBOM Verification
-
-        ## Files Included
-
-        - `jsonb_delta-${{ steps.version.outputs.version }}-sbom.json` - CycloneDX SBOM (JSON format)
-        - `jsonb_delta-${{ steps.version.outputs.version }}-sbom.json.sig` - Cosign signature (keyless)
-        - `jsonb_delta-${{ steps.version.outputs.version }}-sbom.json.pem` - Cosign certificate
-        - `jsonb_delta-${{ steps.version.outputs.version }}-sbom.json.sha256` - SHA256 checksum
-
-        ## Verify SBOM Integrity
-
-        ### 1. Verify SHA256 Checksum
-        ```bash
-        sha256sum -c jsonb_delta-${{ steps.version.outputs.version }}-sbom.json.sha256
-        ```
-
-        ### 2. Verify Cosign Signature
-        ```bash
-        cosign verify-blob \
-          --signature jsonb_delta-${{ steps.version.outputs.version }}-sbom.json.sig \
-          --certificate jsonb_delta-${{ steps.version.outputs.version }}-sbom.json.pem \
-          --certificate-identity-regexp "https://github.com/evoludigit/jsonb_delta" \
-          --certificate-oidc-issuer "https://token.actions.githubusercontent.com" \
-          jsonb_delta-${{ steps.version.outputs.version }}-sbom.json
-        ```
-
-        ### 3. Validate SBOM Schema
-        ```bash
-        # Basic validation (JSON syntax)
-        jq empty jsonb_delta-${{ steps.version.outputs.version }}-sbom.json
-
-        # Full CycloneDX validation (requires cyclonedx-cli)
-        npm install -g @cyclonedx/cyclonedx-cli
-        cyclonedx validate --input-file jsonb_delta-${{ steps.version.outputs.version }}-sbom.json
-        ```
-
-        ## SBOM Compliance
-
-        This SBOM complies with global supply chain security standards:
-        - 🇺🇸 **US Executive Order 14028** (May 2021) - Software supply chain security
-        - 🇪🇺 **EU NIS2 Directive** & **Cyber Resilience Act** - Supply chain transparency
-        - 💳 **PCI-DSS 4.0** (Requirement 6.3.2) - Software component inventory
-        - 🌐 **ISO 27001:2022** (Control 5.21) - ICT supply chain security
-        - **CycloneDX Specification** - OWASP SBOM standard
-        - **NIST SP 800-161** - Cyber Supply Chain Risk Management
-
-        ## For Procurement & Security Teams
-
-        This SBOM provides:
-        1. ✅ Complete dependency inventory
-        2. ✅ License compliance information
-        3. ✅ Cryptographic integrity verification (SHA256 + Cosign)
-        4. ✅ Machine-readable format (CycloneDX JSON)
-        5. ✅ Vulnerability database integration (Package URLs)
-
-        ## Questions?
-
-        For SBOM-related questions or procurement inquiries:
-        - Email: security@fraiseql.com
-        - Repository: https://github.com/evoludigit/jsonb_delta
-        - Documentation: https://github.com/evoludigit/jsonb_delta/tree/main/docs
-        EOF
-
     - name: Upload SBOM artifacts
-      uses: actions/upload-artifact@v5
+      uses: actions/upload-artifact@330a01c490aca151604b8cf639adc76d48f6c5d4  # v5.0.0
       with:
-        name: sbom-artifacts-${{ steps.version.outputs.version }}
-        path: sbom-artifacts/
+        name: sbom-${{ steps.version.outputs.version }}
+        path: ${{ env.SBOM }}*
         retention-days: 90
-
-    - name: Check the release exists
-      if: inputs.attach
-      env:
-        GH_TOKEN: ${{ github.token }}
-        TAG: v${{ steps.version.outputs.version }}
-      run: gh release view "$TAG" --repo "$GITHUB_REPOSITORY" --json tagName --jq .tagName
 
     - name: Attach SBOM to Release
       if: inputs.attach
-      uses: softprops/action-gh-release@v3
-      with:
-        tag_name: v${{ steps.version.outputs.version }}
-        fail_on_unmatched_files: true
-        files: |
-          jsonb_delta-${{ steps.version.outputs.version }}-sbom.json
-          jsonb_delta-${{ steps.version.outputs.version }}-sbom.json.sig
-          jsonb_delta-${{ steps.version.outputs.version }}-sbom.json.pem
-          jsonb_delta-${{ steps.version.outputs.version }}-sbom.json.sha256
+      env:
+        GH_TOKEN: ${{ github.token }}
+      run: gh release upload "v$VERSION" "$SBOM"* --repo "$GITHUB_REPOSITORY"
 
     - name: Summary
-      env:
-        SBOM: jsonb_delta-${{ steps.version.outputs.version }}-sbom.json
-        VERSION: ${{ steps.version.outputs.version }}
       run: |
         COMPONENT_COUNT=$(jq '.components | length' "$SBOM")
         {

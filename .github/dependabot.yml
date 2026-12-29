@@ -1,0 +1,25 @@
+version: 2
+updates:
+  - package-ecosystem: cargo
+    directories: ["/", "/fuzz"]
+    schedule:
+      interval: weekly
+    # Time for a compromised release to be noticed. Security updates do not wait.
+    cooldown:
+      default-days: 7
+    groups:
+      # These must have the same version. CI installs the matching cargo-pgrx.
+      pgrx:
+        patterns: ["pgrx*"]
+      minor:
+        update-types: [minor, patch]
+
+  - package-ecosystem: github-actions
+    directories: ["/", "/.github/actions/*"]
+    schedule:
+      interval: weekly
+    cooldown:
+      default-days: 7
+    groups:
+      actions:
+        patterns: ["*"]

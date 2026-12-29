@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- Release tarballs come with a signed statement of their origin and a list of
+  checksums. `gh attestation verify` checks a download; see
+  [Verifying a release](docs/quick-start.md#verifying-a-release).
+
 ### Fixed
 
 - `jsonb_merge_at_path` and `jsonb_smart_patch_nested` limit `path` to 1,000
