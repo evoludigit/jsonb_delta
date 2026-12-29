@@ -1,6 +1,6 @@
 // Property-based testing infrastructure
 #[cfg(test)]
-#[allow(clippy::module_inception)] // Test module structure
+#[allow(clippy::module_inception, reason = "named after its file")]
 mod property_tests {
     use quickcheck::{Arbitrary, Gen, TestResult};
     use quickcheck_macros::quickcheck;
@@ -72,14 +72,20 @@ mod property_tests {
     }
 
     #[quickcheck]
-    #[allow(clippy::needless_pass_by_value)]
+    #[allow(
+        clippy::needless_pass_by_value,
+        reason = "quickcheck passes owned values"
+    )]
     fn prop_depth_validation_accepts_shallow_jsonb(val: ArbJsonB) -> bool {
         // Ensure shallow structures are accepted
         crate::validate_depth(&val.0, crate::MAX_JSONB_DEPTH).is_ok()
     }
 
     #[quickcheck]
-    #[allow(clippy::needless_pass_by_value)]
+    #[allow(
+        clippy::needless_pass_by_value,
+        reason = "quickcheck passes owned values"
+    )]
     fn prop_path_navigation_consistent(val: ArbJsonB) -> TestResult {
         // Test that path navigation is consistent with direct access
         if let Some(obj) = val.0.as_object() {

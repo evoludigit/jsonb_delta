@@ -236,7 +236,7 @@ scripts/fuzz.sh              # every target, 60 seconds each
 scripts/fuzz.sh 600 path     # one target, 10 minutes
 ```
 
-The code in `src/binary.rs` runs only inside a server, so a test compares it with the reference
+The code in `src/binary/` runs only inside a server, so a test compares it with the reference
 implementations on random documents instead. A failure names the case; more cases, or other ones:
 
 ```bash
@@ -246,6 +246,20 @@ JSONB_DELTA_CASES=5000 JSONB_DELTA_SEED=1000000 cargo pgrx test pg19 property_fu
 CI runs both briefly, and `.github/workflows/nightly.yml` runs both for longer. The nightly log is public, so
 it does not show what failed, only the command that does. GitHub disables that workflow after 60 days without
 activity in the repository; `gh workflow enable nightly.yml` enables it again.
+
+### 6. Memory checks
+
+The nightly workflow also runs the SQL tests in a server under [Valgrind](https://valgrind.org), which reports
+reads of memory that is freed, not initialised or outside an allocation. A test passes despite such an error, so look
+at the logs. PostgreSQL must be built for this, which `cargo pgrx init` does in a directory of its own:
+
+```bash
+export PGRX_HOME=~/.pgrx-valgrind && mkdir -p "$PGRX_HOME" target/valgrind
+cargo pgrx init --pg19 download --valgrind
+export CARGO_PROFILE_DEV_STRIP=debuginfo CARGO_PROFILE_TEST_STRIP=debuginfo
+USE_VALGRIND=1 VALGRIND_OPTS="--log-file=$PWD/target/valgrind/%p" cargo pgrx test pg19
+grep -r -A15 VALGRINDERROR-BEGIN target/valgrind
+```
 
 ## Running Tests
 

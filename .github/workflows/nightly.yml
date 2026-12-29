@@ -55,3 +55,39 @@ jobs:
             # Also fails if no test ran.
             grep -a '^test .*property_functions_match.* ok$' "$log"
           done
+
+  memory:
+    name: Check memory use with Valgrind
+    runs-on: ubuntu-latest
+    env:
+      LOGS: ${{ github.workspace }}/target/valgrind
+      # Valgrind stops at debug information it is too old to read.
+      CARGO_PROFILE_DEV_STRIP: debuginfo
+      CARGO_PROFILE_TEST_STRIP: debuginfo
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up pgrx
+        uses: ./.github/actions/setup-pgrx
+        with:
+          pg-version: 19
+          pgrx-version: ${{ env.PGRX_VERSION }}
+          valgrind: true
+
+      # Tests pass despite what Valgrind finds, so its own logs decide. As above,
+      # the public log does not say what it found.
+      - name: Run the tests in a server under Valgrind
+        run: |
+          mkdir -p "$LOGS"
+          export USE_VALGRIND=1 VALGRIND_OPTS="--log-file=$LOGS/%p"
+          if ! cargo pgrx test pg19 >"$RUNNER_TEMP/log" 2>&1; then
+            echo "FAILED: the tests do not pass under Valgrind. See TESTING.md to run them."
+            exit 1
+          fi
+          grep -a '^test result: ok' "$RUNNER_TEMP/log"
+          # Also fails if Valgrind did not run.
+          grep -q 'ERROR SUMMARY' -r "$LOGS"
+          if grep -q 'VALGRINDERROR-BEGIN' -r "$LOGS"; then
+            echo "FAILED: Valgrind found errors. See TESTING.md to run it."
+            exit 1
+          fi

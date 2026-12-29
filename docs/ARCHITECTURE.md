@@ -5,120 +5,62 @@
 `jsonb_delta` is a PostgreSQL extension written in Rust using the [pgrx](https://github.com/pgcentralfoundation/pgrx) framework.
 It provides high-performance incremental update operations for JSONB documents, optimized for CQRS (Command Query Responsibility Segregation) architectures.
 
-## Module Structure (Phase 0: Modularization)
+## Modules
 
-The codebase is organized into focused modules for maintainability and parallel development:
+The exported functions are in `src/binary/` and work on documents in the form in which PostgreSQL stores them:
 
-### `src/lib.rs` (200 lines)
+| File | Content |
+|---|---|
+| `array.rs` | Updating, deleting and inserting elements of a top-level array |
+| `merge.rs` | Shallow, nested and deep merges |
+| `path.rs` | Setting a value at a nested path |
+| `changeset.rs` | `jsonb_apply_changeset`: conversion to `serde_json::Value` and back |
+| `lookup.rs` | `jsonb_array_contains_id` and `jsonb_extract_id` |
+| `value.rs` | Reading a stored document |
+| `builder.rs` | Building one |
+| `datum.rs` | SQL arguments and results |
+| `encoding.rs` | Text in databases that do not use UTF-8 |
 
-Core entry point with pgrx integration:
+Only the last four contain `unsafe` code; the compiler forbids it in the others.
 
-- Module declarations and re-exports
-- pgrx FFI magic and test setup
-- Utility functions: `jsonb_extract_id`, `jsonb_array_contains_id`
+The rest of `src/` is plain Rust without PostgreSQL, which is what the fuzz targets compile:
 
-### `src/number.rs`
+| File | Content |
+|---|---|
+| `changeset.rs` | The operations of a changeset |
+| `path.rs` | Parsing paths, and setting a value at one |
+| `number.rs` | Exact comparison and addition of decimals |
+| `value.rs` | Finding, ordering and merging values |
+| `depth.rs` | Limits on nesting, path length, array indexes and memory |
 
-Exact decimal comparison and addition for `jsonb_apply_changeset`, by value as PostgreSQL's
-`numeric` does.
-
-### `src/merge.rs` (400 lines)
-
-JSONB merge operations:
-
-- `jsonb_merge_shallow()`: Top-level key merging
-- `jsonb_merge_at_path()`: Nested path merging
-- `jsonb_smart_patch_*()`: CQRS-optimized merge variants
-- `jsonb_deep_merge()`: Recursive object merging
-
-### `src/array_ops.rs` (300 lines)
-
-Array manipulation functions:
-
-- `jsonb_array_update_where()`: Single element updates
-- `jsonb_array_update_where_batch()`: Multiple updates in one pass
-- `jsonb_array_update_multi_row()`: Cross-document batch updates
-- `jsonb_array_delete_where()`: Surgical element removal
-- `jsonb_array_insert_where()`: Ordered insertion with sorting
-
-### `src/depth.rs` (100 lines)
-
-Security validation:
-
-- `validate_depth()`: Prevents DoS via deeply nested JSONB
-- `MAX_JSONB_DEPTH = 1000`: nesting limit where our own code recurses
-- `get_max_depth()`: Analysis utility for testing
-
-### Module Dependencies
-
-```text
-lib.rs (re-exports)
-├── number.rs (no deps)
-├── merge.rs
-├── array_ops.rs (uses number)
-├── changeset.rs (uses number, array_ops)
-└── depth.rs (no deps)
-```
-
-### Benefits of Modularization
-
-- **Parallel development**: Teams can work on different modules simultaneously
-- **Focused testing**: Each module has clear responsibilities
-- **Reduced compilation times**: Changes to one module don't rebuild everything
-- **Clear APIs**: Module boundaries define stable interfaces
+`src/reference.rs` implements every exported function a second time, without `unsafe`. It exists only in test
+builds, which compare the two on random documents.
 
 ## Design Principles
 
-### 1. Zero-Copy Where Possible
+### 1. Decode only what changes
 
-When updating nested structures, we avoid copying unchanged portions:
+Converting a document to a tree and back costs far more than the change itself. The functions walk the stored
+form instead: a key or element that does not change is copied without being decoded. The exception is
+`jsonb_apply_changeset`, whose operations can touch any place in any order.
 
-```rust
-// Only the modified path is cloned
-let mut target_clone = target.clone();  // Shallow clone
-target_clone["nested"]["field"] = new_value;  // Deep path update
-```
+### 2. One pass
 
-### 2. Single-Pass Array Operations
-
-Native SQL requires re-aggregating entire arrays for updates:
+Native SQL has to take an array apart and aggregate it again:
 
 ```sql
--- Native: Scans array twice (filter + rebuild)
 SELECT jsonb_agg(
-    CASE WHEN elem->>'id' = '123' THEN updated ELSE elem END
-) FROM jsonb_array_elements(data);
+    CASE WHEN elem->>'id' = '123' THEN elem || '{"n": 1}' ELSE elem END
+) FROM jsonb_array_elements(data->'items') elem;
 ```
 
-`jsonb_delta` uses single-pass updates:
+These functions read the document once and build the result as they go.
 
-```rust
-// Rust: Single scan with in-place mutation
-for (i, elem) in array.iter_mut().enumerate() {
-    if matches_predicate(elem) {
-        *elem = apply_update(elem);
-        break;  // Early termination
-    }
-}
-```
+### 3. Unsafe code behind safe interfaces
 
-### 3. SIMD-Friendly Code Structure
-
-For integer ID matching, we use loop unrolling to enable auto-vectorization:
-
-```rust
-const UNROLL: usize = 8;
-for chunk in array.chunks(UNROLL) {
-    // Compiler can vectorize this into SIMD instructions
-    for i in 0..UNROLL {
-        if chunk[i]["id"].as_i64() == target_id {
-            return Some(i);
-        }
-    }
-}
-```
-
-On modern CPUs, this generates SSE/AVX instructions that check 4-8 IDs simultaneously.
+PostgreSQL's C functions trust their callers. `value.rs` and `builder.rs` wrap them so that safe code cannot
+misuse them: values borrow the document they point into, and the builder checks that the pieces it is given
+make a document.
 
 ## Key Components
 
@@ -133,25 +75,6 @@ On modern CPUs, this generates SSE/AVX instructions that check 4-8 IDs simultane
 **Trade-off**: Code duplication vs. runtime branching
 - ✅ Chose: Separate functions (better performance)
 - ❌ Avoided: Single function with `deep: bool` flag (extra branch per call)
-
-### Array Update Strategy
-
-**Challenge**: PostgreSQL JSONB arrays are immutable.
-
-**Options considered**:
-1. Full array re-aggregation (native SQL approach)
-2. Binary tree-based updates (persistent data structures)
-3. Clone-and-mutate (current approach)
-
-**Decision**: Clone-and-mutate with early termination
-
-**Rationale**:
-- Simpler implementation (no complex data structures)
-- Faster for small-medium arrays (< 1000 elements)
-- PostgreSQL already uses copy-on-write for JSONB
-
-**When this breaks down**: Arrays with 10,000+ elements
-- Future: Consider rope-based or tree-based structures
 
 ### Batch Operations
 
@@ -172,43 +95,7 @@ UPDATE orders SET data = result
 FROM jsonb_array_update_multi_row(...);
 ```
 
-## Performance Optimizations
-
-### 1. Integer Fast Path
-
-For integer IDs (the most common case in CQRS), we use a specialized fast path:
-
-```rust
-match match_value {
-    Value::Number(n) if n.is_i64() => {
-        // Fast path: Direct integer comparison (no string allocation)
-        find_by_int_id_optimized(array, match_key, n.as_i64().unwrap())
-    }
-    _ => {
-        // Slow path: Generic value comparison
-        find_by_value_generic(array, match_key, match_value)
-    }
-}
-```
-
-**Impact**: 2-3× speedup for integer ID lookups
-
-### 2. Small Array Optimization
-
-For arrays < 32 elements, we skip hash table creation:
-
-```rust
-if array.len() < 32 {
-    // Linear scan is faster due to cache locality
-    return array.iter().position(predicate);
-}
-// For large arrays, build hash map
-let mut hash_map = HashMap::with_capacity(array.len());
-```
-
-**Rationale**: Hash map overhead exceeds linear scan cost for small N.
-
-### 3. Parallel Safety
+## Parallel Safety
 
 All functions are marked `PARALLEL SAFE`:
 

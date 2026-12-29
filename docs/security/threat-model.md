@@ -96,7 +96,7 @@ expensive.
 
 **Mitigations**:
 - ✅ Rust memory safety (compile-time guarantees)
-- ✅ `unsafe` confined to one module, `src/binary.rs`
+- ✅ `unsafe` confined to four files, listed in `src/binary/mod.rs`; the compiler forbids it in the exported functions
 - ✅ Test suite runs on servers built with assertions and memory-context checks
 
 **Residual Risk**: **LOW**
