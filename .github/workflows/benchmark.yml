@@ -93,7 +93,7 @@ jobs:
 
       - name: Test the benchmark tooling against PostgreSQL
         run: |
-          psql -X -v ON_ERROR_STOP=1 -q -d postgres -f test/bench/drift_test.sql
+          psql -X -v ON_ERROR_STOP=1 -q -d postgres -f test/bench/reference_test.sql
           ./test/bench/run_test.sh
           BENCH_PG_CONFIG=/usr/lib/postgresql/19/bin/pg_config ./test/bench/daily_test.sh
 
