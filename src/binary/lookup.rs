@@ -3,8 +3,8 @@
 use pgrx::prelude::*;
 
 use super::array::matching_object;
-use super::datum::{RawJsonb, ServerText};
-use super::value::Kind;
+use super::datum::RawJsonb;
+use super::value::{as_utf8, Kind};
 use crate::value::validate_match_key;
 
 /// Whether the array at `array_path` has an element whose `id_key` equals
@@ -38,10 +38,10 @@ fn jsonb_array_contains_id(
     reason = "pg_extern takes owned arguments"
 )]
 #[pg_extern(immutable, parallel_safe)]
-fn jsonb_extract_id(data: RawJsonb, key: default!(&str, "'id'")) -> Option<ServerText> {
+fn jsonb_extract_id(data: RawJsonb, key: default!(&str, "'id'")) -> Option<String> {
     match data.root().as_object()?.get(key.as_bytes())?.kind() {
-        Kind::String(text) => Some(ServerText::new(text)),
-        Kind::Number(number) => Some(ServerText::new(number.to_text().as_bytes())),
+        Kind::String(text) => Some(as_utf8(text).to_owned()),
+        Kind::Number(number) => Some(number.to_text()),
         _ => None,
     }
 }

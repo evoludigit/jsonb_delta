@@ -19,9 +19,8 @@ The exported functions are in `src/binary/` and work on documents in the form in
 | `value.rs` | Reading a stored document |
 | `builder.rs` | Building one |
 | `datum.rs` | SQL arguments and results |
-| `encoding.rs` | Text in databases that do not use UTF-8 |
 
-Only the last four contain `unsafe` code; the compiler forbids it in the others.
+Only the last three contain `unsafe` code; the compiler forbids it in the others.
 
 The rest of `src/` is plain Rust without PostgreSQL, which is what the fuzz targets compile:
 

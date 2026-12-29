@@ -94,13 +94,15 @@ jobs:
             fi
           done
 
-      - name: Test a LATIN1 database
+      - name: Test databases that are not UTF-8
         run: |
           PG_PORT=$(sudo pg_lsclusters -h | grep "^${{ matrix.pg-version }} main" | awk '{print $3}')
-          sudo -u postgres psql -p "$PG_PORT" -v ON_ERROR_STOP=1 \
-            -c "CREATE DATABASE test_jsonb_delta_latin1 ENCODING 'LATIN1' LOCALE 'C' TEMPLATE template0;"
-          sudo -u postgres psql -p "$PG_PORT" -d test_jsonb_delta_latin1 -v ON_ERROR_STOP=1 \
-            -c "CREATE EXTENSION jsonb_delta;" -f test/latin1_encoding.sql
+          for encoding in LATIN1 SQL_ASCII; do
+            sudo -u postgres psql -p "$PG_PORT" -v ON_ERROR_STOP=1 \
+              -c "CREATE DATABASE \"test_$encoding\" ENCODING '$encoding' LOCALE 'C' TEMPLATE template0;"
+            sudo -u postgres psql -p "$PG_PORT" -d "test_$encoding" -v ON_ERROR_STOP=1 \
+              -c "CREATE EXTENSION jsonb_delta;" -f test/encoding_required.sql
+          done
 
       - name: Validate SQL schema generation
         run: |

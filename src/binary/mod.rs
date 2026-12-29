@@ -7,12 +7,11 @@
 //!
 //! # Unsafe code
 //!
-//! All of it is in four files, behind interfaces that safe code cannot misuse:
+//! All of it is in three files, behind interfaces that safe code cannot misuse:
 //!
 //! - `datum`: arguments and results
 //! - `value`: reading a document
 //! - `builder`: building one
-//! - `encoding`: text in other encodings than UTF-8
 //!
 //! The files with the exported functions forbid it. The types borrow what they point
 //! to, and rely on one rule: memory that `PostgreSQL` allocates during a call lives
@@ -22,8 +21,6 @@
 mod builder;
 #[allow(unsafe_code, reason = "described above")]
 mod datum;
-#[allow(unsafe_code, reason = "described above")]
-mod encoding;
 #[allow(unsafe_code, reason = "described above")]
 mod value;
 
