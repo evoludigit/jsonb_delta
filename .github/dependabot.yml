@@ -7,6 +7,15 @@ updates:
     # Time for a compromised release to be noticed. Security updates do not wait.
     cooldown:
       default-days: 7
+    ignore:
+      # serde 1.0.229 and later need syn 3, while pgrx needs syn 2, and Clippy
+      # refuses two versions of a crate. Remove this once pgrx uses syn 3.
+      - dependency-name: "serde"
+        versions: [">=1.0.229"]
+      - dependency-name: "serde_core"
+        versions: [">=1.0.229"]
+      - dependency-name: "serde_derive"
+        versions: [">=1.0.229"]
     groups:
       # These must have the same version. CI installs the matching cargo-pgrx.
       pgrx:
