@@ -10,7 +10,7 @@ machines. A speedup above 1× means that `jsonb_delta` is faster.
 ## When to use what
 
 | To | Use | Speedup |
-|---|---|---|
+| --- | --- | --- |
 | Change or delete one array element, found by key | `jsonb_array_update_where`, `jsonb_array_delete_where` | 1.6× to 3.9× over aggregating the array again |
 | Make many changes to one document | `jsonb_apply_changeset` | Up to 21× over one call for each change |
 | Make one or two changes to one document | One call for each change | A changeset is 2 to 3 times *slower* here |
@@ -27,7 +27,7 @@ Native SQL takes the array apart with `jsonb_array_elements` and aggregates it a
 for integer keys. Text keys give similar ones, except with 1,000 elements: 3.9× for updates and 3.0× for deletes.
 
 | Array | Update, native | Update, `jsonb_delta` | Speedup | Delete, native | Delete, `jsonb_delta` | Speedup |
-|---|---|---|---|---|---|---|
+| --- | --- | --- | --- | --- | --- | --- |
 | 10 elements | 0.09 ms | 0.04 ms | 2.1× | 0.08 ms | 0.04 ms | 2.0× |
 | 50 | 0.14 ms | 0.06 ms | 2.4× | 0.12 ms | 0.05 ms | 2.3× |
 | 100 | 0.18 ms | 0.07 ms | 2.5× | 0.18 ms | 0.07 ms | 2.5× |
@@ -41,7 +41,7 @@ This is the time to compute the new document. In an `UPDATE` of a table, which a
 Compared with one `jsonb_smart_patch_array` call for each change:
 
 | Document | Changes | Speedup |
-|---|---|---|
+| --- | --- | --- |
 | Array of 200 elements | 1 | 0.32× |
 | | 2 | 0.47× |
 | | 4 | 1.4× |
@@ -77,7 +77,7 @@ just install /path/to/that/server/bin/pg_config   # or plain `just install`
 ```
 
 | Command | What it does |
-|---------|--------------|
+| --------- | -------------- |
 | `just bench-setup` | Create `jsonb_delta_bench` and (re)load the fixtures from `test/fixtures/setup_benchmark_env.sql`. Safe to re-run. |
 | `just bench` | [`scripts/bench_run.sh`](../scripts/bench_run.sh): fixtures, harness self-test (`test/bench/harness_test.sql`), then every `test/bench/scenarios_*.sql`: median and p95 per arm, a verdict, and no ratio when the arms' outputs differ. The Hetzner host and the daily box run the same script; `--csv FILE` also writes the raw per-trial timings. |
 | `just bench-suite` | Fixtures, then every `test/benchmark_*.sql` script. |
@@ -103,7 +103,7 @@ or a shared CI runner.
 Benchmarks run at three levels. Only the last one publishes numbers.
 
 | | CI smoke | Daily, in-house | Occasional, Hetzner |
-|---|---|---|---|
+| --- | --- | --- | --- |
 | Purpose | The suite still runs | Catch regressions | Published figures |
 | Where | GitHub-hosted runners | One dedicated box of ours | A rented CCX13 |
 | When | Every pull request and push to `main` | Every night | Before a release, or when the daily trend moves |
@@ -164,7 +164,7 @@ accepted, by naming a newer commit in `test/bench/reference_commit`. Do the same
 after a speedup, so that losing it raises an alarm.
 
 | Exit | Meaning |
-|------|---------|
+| ------ | --------- |
 | 0 | Recorded: no regression |
 | 1 | Recorded: a scenario is slower than with the reference build |
 | 2 | Refused: the box was not quiet; nothing recorded |

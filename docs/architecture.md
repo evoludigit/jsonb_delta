@@ -28,7 +28,7 @@ writing the document.
 The exported functions are in `src/binary/`:
 
 | File | Content |
-|---|---|
+| --- | --- |
 | `array.rs` | Updating, deleting and inserting elements of a top-level array |
 | `merge.rs` | Shallow, nested and deep merges |
 | `path.rs` | Setting a value at a nested path |
@@ -41,7 +41,7 @@ The exported functions are in `src/binary/`:
 The rest of `src/` is plain Rust without PostgreSQL, which is what the fuzz targets compile:
 
 | File | Content |
-|---|---|
+| --- | --- |
 | `changeset.rs` | The operations of a changeset |
 | `path.rs` | Parsing paths, and setting a value at one |
 | `number.rs` | Exact comparison and addition of decimals |
