@@ -69,7 +69,7 @@ SELECT data FROM customer_view;
 ## When to use it
 
 | To | Use |
-|---|---|
+| --- | --- |
 | Change or delete an array element, found by its key | `jsonb_delta` |
 | Make many changes to one document | `jsonb_delta`: `jsonb_apply_changeset` |
 | Merge objects at every level | `jsonb_delta`: `jsonb_deep_merge` |

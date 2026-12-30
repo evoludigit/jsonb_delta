@@ -4,7 +4,7 @@ Each [release](https://github.com/evoludigit/jsonb_delta/releases) has a list of
 [CycloneDX](https://cyclonedx.org) 1.6 format:
 
 | File | Content |
-|---|---|
+| --- | --- |
 | `jsonb_delta-X.Y.Z-sbom.json` | The list: name, version, license and package URL of each crate |
 | `jsonb_delta-X.Y.Z-sbom.json.sha256` | Its checksum |
 | `jsonb_delta-X.Y.Z-sbom.json.sig`, `.pem` | Its signature and certificate |

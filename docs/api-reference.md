@@ -4,7 +4,7 @@ Every function takes a document, returns a changed copy, and leaves the rest of 
 result, use it in an `UPDATE`.
 
 | To | Use |
-|---|---|
+| --- | --- |
 | Change one element of an array | [jsonb_array_update_where](#jsonb_array_update_where) |
 | Change a field deep inside one element | [jsonb_delta_array_update_where_path](#jsonb_delta_array_update_where_path) |
 | Change many elements of one array | [jsonb_array_update_where_batch](#jsonb_array_update_where_batch) |
@@ -45,7 +45,7 @@ SELECT jsonb_merge_shallow('"not an object"'::jsonb, '{}'::jsonb);
 What happens if the array or path is not there ([jsonb_apply_changeset](#jsonb_apply_changeset) has its own rules):
 
 | Function | Missing | Another type is there |
-|---|---|---|
+| --- | --- | --- |
 | `jsonb_array_update_where`, `_batch`, `_multi_row`, `_path`, `jsonb_smart_patch_array` | Error | Error |
 | `jsonb_array_delete_where` | Unchanged | Unchanged |
 | `jsonb_array_contains_id` | `false` | `false` |
@@ -402,7 +402,7 @@ Applies an array of operations in order, each seeing the effect of those before 
 exactly as it was.
 
 | `op` | Fields | Effect |
-|------|--------|--------|
+| ------ | -------- | -------- |
 | `set` | `path`, `value` | Set the value at `path`, creating what is missing |
 | `remove` | `path` | Remove the key or index; nothing happens if it is absent |
 | `merge` | `value` (object), `path` optional | Shallow-merge into the object at `path` |
@@ -422,7 +422,7 @@ whole document.
 If what `path` leads to is missing or has another type:
 
 | `op` | Missing | Another type is there |
-|---|---|---|
+| --- | --- | --- |
 | `array_update`, `array_update_all`, `array_replace`, `array_delete`, `remove` | Unchanged | Unchanged |
 | `array_upsert`, `array_insert` | Array is created | Error; `null` becomes an array |
 | `increment` | Counts as 0 | Error; `null` counts as 0 |
@@ -468,7 +468,7 @@ that contains a dot or bracket can only be given where the path is an array.
 Beyond these, a function raises an error.
 
 | Limit | Applies to |
-|---|---|
+| --- | --- |
 | 200 segments in a path, whether `text` or array | Every path |
 | 256 bytes in a key of a path | Paths given as `text` |
 | Array index below 100,000 | Every path |

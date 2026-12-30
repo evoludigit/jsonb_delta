@@ -23,12 +23,12 @@ transaction. Plain `cargo test` fails with `undefined symbol: PG_exception_stack
 symbols of the server.
 
 | File | Content |
-|---|---|
+| --- | --- |
 | `src/argument_rules.rs`, `.txt` | What every function does with NULL, JSON of the wrong type and deep nesting |
 | `src/contract.rs` | The SQL signature of every function |
 | `src/sql_properties.rs` | Every function against `src/reference.rs` and native SQL, on random documents |
 | `src/resource_limits.rs` | Limits, and cancelling a statement |
-| `src/binary/tests.rs` | Merges against the native `||` |
+| `src/binary/tests.rs` | Merges against the native `\|\|` |
 | `src/lib.rs` and others | Examples and edge cases, next to the code |
 | `tests/version_coherence.rs` | Versions agree in all files that name one |
 
@@ -83,7 +83,7 @@ installed into.
 files that do not need PostgreSQL:
 
 | Target | Covers |
-|---|---|
+| --- | --- |
 | `path` | `src/path.rs`: parsing a path, setting a value at it |
 | `changeset` | `src/changeset.rs` and what it uses: every operation, on generated documents |
 | `number` | `src/number.rs`: comparing and adding decimals |
@@ -127,7 +127,7 @@ grep -r -A15 VALGRINDERROR-BEGIN target/valgrind
 [`ci.yml`](.github/workflows/ci.yml) runs on every pull request and every push to `main`:
 
 | Workflow | Checks |
-|---|---|
+| --- | --- |
 | `test.yml` | Rust and SQL tests on PostgreSQL 15–19, property and load tests, coverage of at least 92% |
 | `lint.yml` | Formatting, Clippy, the oldest supported Rust, dependencies, documentation, scripts and workflows |
 | `benchmark.yml` | The benchmarks run |
